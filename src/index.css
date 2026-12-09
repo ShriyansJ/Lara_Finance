@@ -1,0 +1,439 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ---------------------------------------------------------------------------
+   Design tokens. Light theme is the base; `.dark` on <html> switches palette.
+   Accent palette: cherry red.
+--------------------------------------------------------------------------- */
+:root {
+  --radius: 1rem;
+  /* Height of the iPhone status bar / Dynamic Island area (0 elsewhere) */
+  --safe-top: env(safe-area-inset-top, 0px);
+  /* Optional extra room below it (0 = content starts right under the status bar).
+     Tried 26px in the installed iPhone app to dodge iOS's own top blur; the user
+     found it looked unnatural, so it stays 0. */
+  --top-gap: 0px;
+  --app-top: calc(var(--safe-top) + var(--top-gap));
+  /* Phone tab bar: a floating glass capsule above the home indicator */
+  --tabbar-h: 64px;
+  --tabbar-bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) - 8px));
+  --tabbar-space: calc(var(--tabbar-h) + var(--tabbar-bottom) + 14px);
+  --cherry-grad: linear-gradient(120deg, #ff6b81, var(--cherry) 40%, var(--cherry-strong));
+
+  /* Light theme — soft blush canvas, white cards that float on rosy shadows, cherry accent */
+  --background: #fbf3f4;
+  --foreground: #1a1113;
+  --card: #ffffff;
+  --card-foreground: #1a1113;
+  --popover: #ffffff;
+  --popover-foreground: #1a1113;
+  --primary: #c8102e;
+  --primary-foreground: #ffffff;
+  --secondary: #f9ecee;
+  --secondary-foreground: #24171a;
+  --muted: #f8edef;
+  --muted-foreground: #74656a;
+  --accent: #fbe6ea;
+  --accent-foreground: #1a1113;
+  --destructive: #b91c1c;
+  --border: #f1e3e6;
+  --input: #ecdce0;
+  --ring: #c8102e;
+
+  --positive: #15803d;
+  --negative: #c2410c;
+  --warning: #b07c06;
+  --brand-violet: #e8475f;
+  --cherry: #e8475f;
+  --cherry-strong: #b50d2a;
+  --amber: #facc15;
+  --tangerine: #fb923c;
+
+  --sidebar: #fdf7f8;
+  --sidebar-foreground: #3d3335;
+  --sidebar-accent: #f9e4e8;
+  --sidebar-border: #f1e3e6;
+
+  --chart-grid: #f3e5e8;
+  /* Chart series (validated with the dataviz palette checker; income up / spending down
+     gives a second, non-colour cue, and savings is drawn as a line). */
+  --series-income: #c8102e;
+  --series-spend: #5b6ad0;
+  --series-save: #b07c06;
+  --series-muted: #ecdade;
+
+  --shadow-card: 0 1px 2px rgb(120 25 45 / 0.04), 0 8px 24px -12px rgb(150 30 55 / 0.16);
+  /* Faint cherry glow in the corners of the page (light theme only) */
+  --canvas-glow:
+    radial-gradient(65% 38% at 100% 18%, rgb(255 190 203 / 0.36), transparent 70%),
+    radial-gradient(60% 40% at 0% 100%, rgb(255 214 222 / 0.4), transparent 70%);
+}
+
+.dark {
+  /* Dark theme — near-black canvas, charcoal cards, cherry accent */
+  --background: #0c0a0a;
+  --foreground: #f4eeee;
+  --card: #171213;
+  --card-foreground: #f4eeee;
+  --popover: #1d1718;
+  --popover-foreground: #f4eeee;
+  --primary: #dc1f45;
+  --primary-foreground: #ffffff;
+  --secondary: #241c1d;
+  --secondary-foreground: #ece3e4;
+  --muted: #211a1b;
+  --muted-foreground: #968a8c;
+  --accent: #2a2022;
+  --accent-foreground: #f4eeee;
+  --destructive: #ef4444;
+  --border: rgb(255 255 255 / 0.065);
+  --input: rgb(255 255 255 / 0.09);
+  --ring: #e33a5c;
+
+  --positive: #4ade80;
+  --negative: #fb8b4e;
+  --warning: #facc15;
+  --brand-violet: #e8475f;
+  --cherry: #e8475f;
+  --cherry-strong: #c8102e;
+  --amber: #facc15;
+  --tangerine: #fb923c;
+
+  --sidebar: #110d0e;
+  --sidebar-foreground: #cfc6c7;
+  --sidebar-accent: #221a1b;
+  --sidebar-border: rgb(255 255 255 / 0.05);
+
+  --chart-grid: rgb(255 255 255 / 0.055);
+  --series-income: #e0365a;
+  --series-spend: #7480dd;
+  --series-save: #b08a10;
+  --series-muted: #2e2426;
+
+  --shadow-card: 0 0 0 0 transparent;
+  --canvas-glow: none;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-warning: var(--warning);
+  --color-brand-violet: var(--brand-violet);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --shadow-card: var(--shadow-card);
+  --color-series-spend: var(--series-spend);
+  --color-series-income: var(--series-income);
+  --color-series-save: var(--series-save);
+  --color-cherry: var(--cherry);
+  --color-cherry-strong: var(--cherry-strong);
+  --color-amber: var(--amber);
+  --color-tangerine: var(--tangerine);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  /* Numbers line up in tables and cards */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 35%, transparent);
+  }
+  /* Slim scrollbars that match the theme (WebView2 / Chromium) */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklch, var(--foreground) 14%, transparent);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklch, var(--foreground) 24%, transparent);
+  }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* "Hide amounts" (eye button in the top bar): blur every money figure, chart axes and chart tooltips. */
+.hide-amounts .sensitive,
+.hide-amounts .recharts-cartesian-axis-tick-value,
+.hide-amounts .recharts-tooltip-wrapper {
+  filter: blur(7px);
+  user-select: none;
+}
+.sensitive {
+  transition: filter 0.15s ease;
+}
+
+/* Unlayered so it beats the tooltip's own utility classes: the balance-card tooltip
+   is always a dark card, so the white/lavender/gold swatches and labels stay readable. */
+.balance-hero .recharts-tooltip-wrapper > div {
+  background: #1a1314;
+  color: #f6efef;
+  border-color: rgb(255 255 255 / 0.12);
+}
+
+/* On the red card, faded (non-highlighted) bars need more opacity to read clearly. */
+.balance-hero .recharts-bar-rectangle path:not([fill^="url"]) {
+  fill-opacity: 0.72;
+}
+
+@utility brand-gradient {
+  background-image: linear-gradient(135deg, var(--cherry), var(--cherry-strong));
+}
+@utility cherry-fill {
+  background-image: var(--cherry-grad);
+}
+
+@layer components {
+  .surface {
+    @apply rounded-[1.35rem] border bg-card text-card-foreground shadow-card;
+  }
+  /* App background: plain in dark mode, a faint cherry glow in light mode.
+     It sits behind the scrolling page, so the glow stays put as you scroll. */
+  .app-canvas {
+    background-image: var(--canvas-glow);
+  }
+  /* Default buttons: cherry gradient with a soft glow */
+  .cherry-button {
+    background-image: var(--cherry-grad);
+    box-shadow: 0 4px 14px rgb(200 16 46 / 0.26), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+  .cherry-button:hover:not(:disabled) {
+    filter: brightness(1.07);
+  }
+  /* Phone tab bar: the active tab glows and gets a gradient pill */
+  /* Phone tab bar: frosted glass capsule floating over the page */
+  .glass-tabbar {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: var(--tabbar-bottom);
+    height: var(--tabbar-h);
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.58);
+    border: 1px solid rgb(255 255 255 / 0.75);
+    box-shadow:
+      0 12px 30px rgb(90 20 35 / 0.16),
+      0 0 0 0.5px rgb(0 0 0 / 0.06),
+      inset 0 1px 0 rgb(255 255 255 / 0.9);
+    -webkit-backdrop-filter: blur(22px) saturate(190%);
+    backdrop-filter: blur(22px) saturate(190%);
+  }
+  .dark .glass-tabbar {
+    background: rgb(28 24 25 / 0.55);
+    border-color: rgb(255 255 255 / 0.1);
+    box-shadow:
+      0 14px 34px rgb(0 0 0 / 0.55),
+      inset 0 1px 0 rgb(255 255 255 / 0.12),
+      inset 0 -1px 0 rgb(0 0 0 / 0.3);
+  }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .glass-tabbar {
+      background: rgb(255 255 255 / 0.94);
+    }
+    .dark .glass-tabbar {
+      background: rgb(28 24 25 / 0.94);
+    }
+  }
+  /* The cherry "lens" that slides to the active tab */
+  .glass-lens {
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    width: calc((100% - 10px) / var(--tabs));
+    left: calc(5px + (100% - 10px) * var(--i) / var(--tabs));
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgb(255 120 140 / 0.24), rgb(220 31 69 / 0.14));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.35),
+      inset 0 0 0 1px rgb(220 31 69 / 0.18),
+      0 4px 14px rgb(220 31 69 / 0.18);
+    transition:
+      left 0.45s cubic-bezier(0.3, 1.35, 0.5, 1),
+      opacity 0.2s ease;
+  }
+  .dark .glass-lens {
+    background: linear-gradient(180deg, rgb(255 107 129 / 0.26), rgb(220 31 69 / 0.16));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      inset 0 0 0 1px rgb(255 120 140 / 0.22),
+      0 4px 16px rgb(220 31 69 / 0.3);
+  }
+  .tab-item {
+    transition: transform 0.15s ease;
+  }
+  .tab-item:active {
+    transform: scale(0.92);
+  }
+  .tab-item.active svg {
+    filter: drop-shadow(0 0 6px rgb(232 71 95 / 0.6));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .glass-lens,
+    .tab-item {
+      transition: none;
+    }
+  }
+  /* The balance card on the home screen */
+  .balance-hero {
+    border-color: transparent;
+    background-color: #c8102e;
+    background-image:
+      radial-gradient(120% 90% at 100% 0%, rgb(255 170 185 / 0.4), transparent 55%),
+      radial-gradient(90% 80% at 0% 100%, rgb(90 0 20 / 0.55), transparent 60%),
+      linear-gradient(140deg, #ff6b81 0%, #e0244a 55%, #a50d27 100%);
+    box-shadow: 0 14px 34px rgb(200 16 46 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.22);
+    /* Everything inside reads on red */
+    --card: #b50d2a;
+    --card-foreground: #fff;
+    --foreground: #fff;
+    --muted-foreground: rgb(255 255 255 / 0.76);
+    --border: rgb(255 255 255 / 0.22);
+    --input: rgb(255 255 255 / 0.24);
+    --muted: rgb(255 255 255 / 0.16);
+    --ring: rgb(255 255 255 / 0.6);
+    --chart-grid: rgb(255 255 255 / 0.14);
+    --series-income: #ffffff;
+    --series-spend: #c3c6ff;
+    --series-save: #ffd76a;
+    --positive: #d4ffe0;
+    --negative: #ffe2cf;
+  }
+  .dark .balance-hero {
+    background-image:
+      radial-gradient(120% 90% at 100% 0%, rgb(255 160 175 / 0.42), transparent 55%),
+      radial-gradient(90% 80% at 0% 100%, rgb(90 0 20 / 0.7), transparent 60%),
+      linear-gradient(140deg, #f0566e 0%, #c8102e 55%, #7a0a1e 100%);
+    box-shadow: 0 14px 34px rgb(200 16 46 / 0.32), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+  /* Lara sign-in / lock screens */
+  .lara-wordmark {
+    background-image: linear-gradient(120deg, #fff 10%, #ffc2cc 55%, var(--cherry) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .btn-cherry {
+    background-image: linear-gradient(120deg, #ff6b81, var(--cherry) 40%, var(--cherry-strong));
+    box-shadow: 0 8px 24px rgb(200 16 46 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.25);
+    color: #fff;
+  }
+  .btn-cherry:hover:not(:disabled) {
+    filter: brightness(1.07);
+  }
+  .lara-hero-fade {
+    /* Solid behind the clock/island, then a short fade so her face starts clear of it */
+    background: linear-gradient(
+      180deg,
+      var(--background) 0,
+      var(--background) var(--app-top),
+      transparent calc(var(--app-top) + 22px),
+      transparent 52%,
+      rgb(12 10 10 / 0.75) 80%,
+      var(--background) 100%
+    );
+  }
+  @media (min-width: 768px) {
+    .lara-hero-fade {
+      background:
+        linear-gradient(90deg, transparent 60%, var(--background) 100%),
+        linear-gradient(180deg, transparent 50%, rgb(12 10 10 / 0.8) 100%);
+    }
+  }
+  .lara-hero-glow {
+    background: radial-gradient(50% 50% at 50% 50%, rgb(200 16 46 / 0.45), transparent 70%);
+    filter: blur(10px);
+  }
+  .lara-ring {
+    background-image: conic-gradient(from 200deg, #ff8fa1, var(--cherry), var(--cherry-strong), #7a0a1e, #ff8fa1);
+    box-shadow: 0 0 0 6px rgb(232 71 95 / 0.12), 0 0 46px rgb(232 71 95 / 0.55);
+  }
+  .lara-ring[data-busy="true"] {
+    animation: lara-glow 1.4s ease-in-out infinite;
+  }
+  @keyframes lara-glow {
+    50% {
+      box-shadow: 0 0 0 10px rgb(232 71 95 / 0.2), 0 0 72px rgb(232 71 95 / 0.85);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lara-ring[data-busy="true"] {
+      animation: none;
+    }
+  }
+  .glow-backdrop {
+    background: transparent;
+  }
+  /* Diagonal hatching used on highlighted chart bars and progress fills */
+  .hatched {
+    background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.22) 0 2px, transparent 2px 7px);
+  }
+  .card-amber {
+    background:
+      radial-gradient(120% 90% at 100% 0%, rgb(255 255 255 / 0.2), transparent 55%),
+      linear-gradient(135deg, #fde68a, #f5b83d);
+    color: #10110c;
+  }
+  .card-dark {
+    background:
+      radial-gradient(120% 90% at 100% 0%, rgb(255 255 255 / 0.06), transparent 55%),
+      linear-gradient(135deg, #2c2224, #1a1415);
+    color: #f4eeee;
+    border: 1px solid rgb(255 255 255 / 0.06);
+  }
+  .card-cherry {
+    background:
+      radial-gradient(120% 90% at 100% 0%, rgb(255 255 255 / 0.16), transparent 55%),
+      linear-gradient(135deg, #e0294f, #9e0b25);
+    color: #ffffff;
+  }
+}

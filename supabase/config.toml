@@ -1,0 +1,12 @@
+# Supabase CLI configuration for Lara's Edge Functions.
+# Deploy with: npx supabase functions deploy bank bank-callback --project-ref <your-ref>
+
+[functions.bank]
+# Signed-in users only (Supabase verifies the JWT before our code runs).
+# The scheduled sync calls it with the x-cron-secret header plus the anon key.
+verify_jwt = true
+
+[functions.bank-callback]
+# Public: the bank redirects the user's browser here. Protected by the
+# single-use OAuth state instead of a login.
+verify_jwt = false
