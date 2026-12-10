@@ -378,15 +378,15 @@ function SyncSettings() {
   const update = useFinance((s) => s.updateSettings)
   return (
     <Section
-      title="Automatic synchronisation"
-      description="From Phase 4 a scheduled job on the server syncs your banks — it keeps working when this computer is switched off."
+      title="Background sync"
+      description="Lara's server checks your banks for new transactions, even when the app is closed and your devices are off."
     >
-      <SettingRow label="Sync automatically" hint="Fetch new and updated transactions on a schedule">
+      <SettingRow label="Sync automatically" hint="Opening Lara still refreshes your banks, whether this is on or off">
         <Switch checked={settings.autoSync} onCheckedChange={(v) => update({ autoSync: v })} />
       </SettingRow>
       <SettingRow
         label="How often"
-        hint="Banks limit unattended requests (typically 4 per day per account under UK Open Banking rules), so very frequent syncing isn't possible."
+        hint="Banks usually allow about 4 automatic checks a day, so every 6 hours is the most often Lara can look."
       >
         <Select value={String(settings.syncIntervalHours)} onValueChange={(v) => update({ syncIntervalHours: Number(v) })} disabled={!settings.autoSync}>
           <SelectTrigger className="w-[170px]">
@@ -399,10 +399,11 @@ function SyncSettings() {
           </SelectContent>
         </Select>
       </SettingRow>
-      <div className="px-5 py-4 text-xs text-muted-foreground">
-        Status: <span className="font-medium text-foreground">not yet active</span> — the server scheduler is built in Phase 4. Until then you can sync manually
-        from the sidebar or Accounts page once a bank is connected.
-      </div>
+      <p className="px-5 py-4 text-xs leading-relaxed text-muted-foreground">
+        {settings.autoSync
+          ? 'For the very latest, open Lara or press sync. If a bank needs reconnecting, Lara shows a warning.'
+          : 'Off. Your banks only refresh when you open Lara or press sync.'}
+      </p>
     </Section>
   )
 }

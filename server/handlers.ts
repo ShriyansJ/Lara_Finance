@@ -10,7 +10,7 @@
  *                      every bank connection, then deletes the login and all data
  *     push_subscribe   → this device wants the daily spending message {subscription, timeZone, welcome}
  *     push_unsubscribe → this device no longer wants it {endpoint}
- *   POST /bank  with header x-cron-secret → scheduled sync of all due connections
+ *   POST /background-sync  with header x-cron-secret → refresh every bank whose turn it is
  *   GET  /bank-callback?code&state  (public; the bank redirects here)
  *
  * Never returns tokens, never logs request bodies.
@@ -79,18 +79,19 @@ function parseSubscription(v: unknown): PushTarget | null {
   return { endpoint: s.endpoint, p256dh, auth }
 }
 
+/** POST /background-sync — called only by the database's scheduled job, so it needs the shared secret instead of a login. */
+export function createBackgroundSyncHandler(cfg: Pick<HandlerConfig, 'cronSecret' | 'sync'>) {
+  return async (req: Request): Promise<Response> => {
+    if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
+    if (!cfg.cronSecret || req.headers.get('x-cron-secret') !== cfg.cronSecret) return json({ error: 'unauthorised' }, 401)
+    return json({ ...(await syncDueConnections(cfg.sync)) })
+  }
+}
+
 export function createBankHandler(cfg: HandlerConfig) {
   return async (req: Request): Promise<Response> => {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
     if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405)
-
-    // Scheduled sync (Phase 4 cron) authenticates with a shared secret instead of a user.
-    const cron = req.headers.get('x-cron-secret')
-    if (cron !== null) {
-      if (!cfg.cronSecret || cron !== cfg.cronSecret) return json({ error: 'unauthorised' }, 401)
-      const results = await syncDueConnections(cfg.sync)
-      return json({ synced: results.length, failed: results.filter((r) => r.result.status === 'error').length })
-    }
 
     const userId = await cfg.getUserId(req.headers.get('authorization'))
     if (!userId) return json({ error: 'unauthorised', message: 'Please sign in again.' }, 401)

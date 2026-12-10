@@ -181,6 +181,18 @@ export class SupabaseServerRepository implements ServerRepository {
     return r ? Number(r.review_threshold) : 0.6
   }
 
+  async getSyncPreferences(userId: string) {
+    const r = check(await this.db.from('user_settings').select('auto_sync, sync_interval_hours').eq('user_id', userId).maybeSingle()) as Row | null
+    return r ? { autoSync: r.auto_sync as boolean, intervalHours: Number(r.sync_interval_hours) } : { autoSync: true, intervalHours: 6 }
+  }
+
+  async latestSyncRun(connectionId: string) {
+    const r = check(
+      await this.db.from('sync_runs').select('started_at, status').eq('connection_id', connectionId).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    ) as Row | null
+    return r ? { startedAt: r.started_at as string, status: r.status as 'running' | 'success' | 'error' } : null
+  }
+
   async startSyncRun(userId: string, connectionId: string, trigger: SyncTrigger) {
     const r = check(
       await this.db.from('sync_runs').insert({ user_id: userId, connection_id: connectionId, trigger_source: trigger, status: 'running' }).select('id').single(),

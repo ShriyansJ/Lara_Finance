@@ -1,6 +1,7 @@
-// One-off server set-up for the midnight "you spent £X yesterday" notification.
+// One-off server set-up for everything that runs while Lara is closed:
+// background bank sync and the midnight "you spent £X yesterday" notification.
 // Safe to run again. Needs a Supabase access token:
-//   SUPABASE_ACCESS_TOKEN=… node scripts/setup-notifications.mjs
+//   SUPABASE_ACCESS_TOKEN=… node scripts/setup-background.mjs
 // Afterwards publish the web app (npm run web:deploy) so it knows the public key.
 import { execSync } from 'node:child_process'
 import { randomBytes, webcrypto } from 'node:crypto'
@@ -60,10 +61,23 @@ console.log('2. server keys saved')
 
 // 3. Server code
 execSync('npm run functions:build', { cwd: root, stdio: 'inherit' })
-execSync(`npx -y supabase functions deploy bank bank-callback daily-spend --project-ref ${ref} --use-api`, { cwd: root, stdio: 'inherit' })
+execSync(`npx -y supabase functions deploy bank bank-callback background-sync daily-spend --project-ref ${ref} --use-api`, { cwd: root, stdio: 'inherit' })
 console.log('3. functions deployed')
 
-// 4. Schedule: every 30 minutes; the function only acts where it has just turned midnight.
+// 4. Timers. Both run every 30 minutes and decide for themselves who is due.
+//    They are offset so a bank is never refreshed by both at once.
+const job = (name, minutes, fn) => `
+  select cron.schedule('${name}', '${minutes} * * * *', $job$
+    select net.http_post(
+      url := '${url}/functions/v1/${fn}',
+      headers := jsonb_build_object(
+        'Content-Type', 'application/json',
+        'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'lara_cron_secret')
+      ),
+      body := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    )
+  $job$);`
 await sql(`
   create extension if not exists pg_cron;
   create extension if not exists pg_net;
@@ -75,16 +89,7 @@ await sql(`
     else perform vault.update_secret(existing, '${cronSecret}');
     end if;
   end $do$;
-  select cron.schedule('lara-daily-spend', '0,30 * * * *', $job$
-    select net.http_post(
-      url := '${url}/functions/v1/daily-spend',
-      headers := jsonb_build_object(
-        'Content-Type', 'application/json',
-        'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'lara_cron_secret')
-      ),
-      body := '{}'::jsonb,
-      timeout_milliseconds := 120000
-    )
-  $job$);
+  ${job('lara-daily-spend', '0,30', 'daily-spend')}
+  ${job('lara-background-sync', '15,45', 'background-sync')}
 `)
-console.log('4. schedule:', JSON.stringify(await sql(`select jobname, schedule, active from cron.job`)))
+console.log('4. timers:', JSON.stringify(await sql(`select jobname, schedule, active from cron.job`)))

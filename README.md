@@ -79,7 +79,7 @@ first time. Click "More info → Run anyway".
   browser, the desktop app, and the server's sync and AI functions. That means
   every figure comes from one tested implementation.
 - **`HashRouter`** works the same inside the desktop app and on any web host.
-- **Bank sync runs on the server (Phase 4).** It keeps going when your PC is off.
+- **Bank sync runs on the server.** It keeps going when your PC is off.
 
 ### Folder guide
 ```

@@ -16,7 +16,7 @@
     "web:deploy": "npm run build && npx -y wrangler@4.20.0 pages deploy dist --project-name lara --branch main --commit-dirty=true",
     "db:bundle": "node scripts/bundle-sql.mjs",
     "functions:build": "node scripts/build-functions.mjs",
-    "notifications:setup": "node scripts/setup-notifications.mjs",
+    "background:setup": "node scripts/setup-background.mjs",
     "bank:sandbox": "vite-node scripts/bank-sandbox.ts",
     "keygen": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "bank:list": "vite-node scripts/bank-list.ts"

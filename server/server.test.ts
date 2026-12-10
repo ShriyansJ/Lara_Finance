@@ -399,9 +399,79 @@ describe('sync engine', () => {
     expect(repo.connections.get(connectionId)!.status).toBe('error')
     provider.failWith = null
     await repo.updateConnection(connectionId, { lastSyncedAt: new Date(Date.now() - 7 * 3600_000).toISOString() })
-    const due = await syncDueConnections(deps, 6)
-    expect(due.map((x) => x.result.status)).toEqual(['success'])
+    // Straight after a failure the background job leaves the bank alone…
+    expect(await syncDueConnections(deps)).toEqual({ synced: 0, failed: 0, postponed: 0 })
+    // …and tries again two hours later.
+    repo.runs.at(-1)!.startedAt = new Date(Date.now() - 2 * 3600_000).toISOString()
+    expect(await syncDueConnections(deps)).toEqual({ synced: 1, failed: 0, postponed: 0 })
     expect(repo.connections.get(connectionId)!.status).toBe('connected')
+  })
+
+  it('background sync follows each person\'s settings', async () => {
+    const { repo, deps } = await setup()
+    const { url } = await connectBank(deps, { userId: 'u1', bank: 'monzo', provider: 'truelayer', redirectUri: 'https://cb' })
+    const { connectionId } = await completeConnection(deps, { code: 'c', state: new URL(url).searchParams.get('state')!, redirectUri: 'https://cb' })
+    const lastSynced = (hours: number) => repo.updateConnection(connectionId, { lastSyncedAt: new Date(Date.now() - hours * 3600_000).toISOString() })
+    const synced = async () => (await syncDueConnections(deps)).synced
+
+    expect(await synced()).toBe(0) // just connected
+    await lastSynced(5.5)
+    expect(await synced()).toBe(0)
+    await lastSynced(5.99) // the timer runs a moment early
+    expect(await synced()).toBe(1)
+    expect(repo.runs.at(-1)!.trigger).toBe('scheduled')
+
+    repo.syncPreferences.set('u1', { autoSync: true, intervalHours: 24 })
+    await lastSynced(12)
+    expect(await synced()).toBe(0)
+    await lastSynced(24)
+    expect(await synced()).toBe(1)
+
+    repo.syncPreferences.set('u1', { autoSync: false, intervalHours: 6 })
+    await lastSynced(100)
+    expect(await synced()).toBe(0)
+    repo.syncPreferences.clear()
+    await repo.updateConnection(connectionId, { status: 'expired' })
+    expect(await synced()).toBe(0)
+  })
+
+  it('background sync stops starting banks when it runs out of time, and one bank failing does not stop the next', async () => {
+    const { repo, provider, deps } = await setup()
+    const add = async (bank: 'monzo' | 'revolut') => {
+      const { url } = await connectBank(deps, { userId: 'u1', bank, provider: 'truelayer', redirectUri: 'https://cb' })
+      const { connectionId } = await completeConnection(deps, { code: 'c', state: new URL(url).searchParams.get('state')!, redirectUri: 'https://cb' })
+      await repo.updateConnection(connectionId, { lastSyncedAt: new Date(Date.now() - 7 * 3600_000).toISOString() })
+    }
+    await add('monzo')
+    await add('revolut')
+    provider.failWith = new ProviderError('temporary', 'down')
+    expect(await syncDueConnections(deps)).toEqual({ synced: 0, failed: 2, postponed: 0 })
+    provider.failWith = null
+    for (const r of repo.runs) r.startedAt = new Date(Date.now() - 3 * 3600_000).toISOString()
+    let clock = Date.now()
+    const slow = { ...deps, now: () => new Date((clock += 30_000)) }
+    expect(await syncDueConnections(slow)).toMatchObject({ synced: 1, postponed: 1 })
+  })
+
+  it('two refreshes of the same bank at once do the work only once', async () => {
+    const { repo, deps } = await setup()
+    const { url } = await connectBank(deps, { userId: 'u1', bank: 'monzo', provider: 'truelayer', redirectUri: 'https://cb' })
+    const { connectionId } = await completeConnection(deps, { code: 'c', state: new URL(url).searchParams.get('state')!, redirectUri: 'https://cb' })
+    const other = await repo.startSyncRun('u1', connectionId, 'scheduled')
+    const before = repo.runs.length
+    let polls = 0
+    const sleep = async () => {
+      if (++polls === 3) await repo.finishSyncRun(other, { status: 'success', inserted: 4, updated: 0, error: null })
+    }
+    expect(await syncConnection({ ...deps, sleep }, connectionId, 'manual')).toMatchObject({ status: 'success' })
+    expect(polls).toBe(3)
+    expect(repo.runs).toHaveLength(before)
+
+    // A run that was cut off long ago doesn't hold anything up.
+    await repo.startSyncRun('u1', connectionId, 'scheduled')
+    repo.runs.at(-1)!.startedAt = new Date(Date.now() - 10 * 60_000).toISOString()
+    expect(await syncConnection({ ...deps, sleep: async () => expect.fail('should not wait') }, connectionId, 'manual')).toMatchObject({ status: 'success' })
+    expect(repo.runs).toHaveLength(before + 2)
   })
 
   it('disconnect revokes at the provider and deletes stored tokens', async () => {
@@ -418,7 +488,7 @@ describe('sync engine', () => {
 })
 
 // ---------------------------------------------------------------------------
-import { createBankHandler, createCallbackHandler, type HandlerConfig } from './handlers'
+import { createBackgroundSyncHandler, createBankHandler, createCallbackHandler, type HandlerConfig } from './handlers'
 
 describe('HTTP handlers', () => {
   async function makeHandlers() {
@@ -436,7 +506,7 @@ describe('HTTP handlers', () => {
       },
     }
     const deleted: string[] = []
-    return { repo, provider, deleted, bank: createBankHandler(cfg), callback: createCallbackHandler(cfg) }
+    return { repo, provider, deleted, bank: createBankHandler(cfg), background: createBackgroundSyncHandler(cfg), callback: createCallbackHandler(cfg) }
   }
   const post = (body: unknown, token?: string, headers: Record<string, string> = {}) =>
     new Request('https://proj.supabase.co/functions/v1/bank', {
@@ -490,12 +560,15 @@ describe('HTTP handlers', () => {
   })
 
   it('validates input and protects the scheduled-sync entry point', async () => {
-    const { bank } = await makeHandlers()
+    const { bank, background } = await makeHandlers()
     expect((await bank(post({ action: 'connect', bank: 'chase' }, 'user-1-token'))).status).toBe(400)
     expect((await bank(post({ action: 'sync', connectionId: "1' or 1=1" }, 'user-1-token'))).status).toBe(400)
     expect((await bank(post({ action: 'status' }, 'user-1-token')).then((r) => r.json()))).toMatchObject({ provider: 'truelayer', environment: 'sandbox' })
-    expect((await bank(post({}, undefined, { 'x-cron-secret': 'nope' }))).status).toBe(401)
-    expect((await bank(post({}, undefined, { 'x-cron-secret': 'cron-secret' }))).status).toBe(200)
+    // The background job has its own door; the secret opens nothing here.
+    expect((await bank(post({}, undefined, { 'x-cron-secret': 'cron-secret' }))).status).toBe(401)
+    expect((await background(post({}))).status).toBe(401)
+    expect((await background(post({}, undefined, { 'x-cron-secret': 'nope' }))).status).toBe(401)
+    expect(await (await background(post({}, undefined, { 'x-cron-secret': 'cron-secret' }))).json()).toEqual({ synced: 0, failed: 0, postponed: 0 })
   })
 
   it('callback escapes untrusted text and rejects replayed links', async () => {

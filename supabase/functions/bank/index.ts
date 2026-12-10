@@ -21593,6 +21593,16 @@ var SupabaseServerRepository = class {
     const r = check(await this.db.from("user_settings").select("review_threshold").eq("user_id", userId).maybeSingle());
     return r ? Number(r.review_threshold) : 0.6;
   }
+  async getSyncPreferences(userId) {
+    const r = check(await this.db.from("user_settings").select("auto_sync, sync_interval_hours").eq("user_id", userId).maybeSingle());
+    return r ? { autoSync: r.auto_sync, intervalHours: Number(r.sync_interval_hours) } : { autoSync: true, intervalHours: 6 };
+  }
+  async latestSyncRun(connectionId) {
+    const r = check(
+      await this.db.from("sync_runs").select("started_at, status").eq("connection_id", connectionId).order("started_at", { ascending: false }).limit(1).maybeSingle()
+    );
+    return r ? { startedAt: r.started_at, status: r.status } : null;
+  }
   async startSyncRun(userId, connectionId, trigger) {
     const r = check(
       await this.db.from("sync_runs").insert({ user_id: userId, connection_id: connectionId, trigger_source: trigger, status: "running" }).select("id").single()
@@ -22184,6 +22194,10 @@ var STATE_TTL_MINUTES = 15;
 var FIRST_SYNC_MONTHS = 24;
 var OVERLAP_DAYS = 10;
 var EXPIRING_SOON_DAYS = 7;
+var RUN_STALE_MS = 2 * 6e4;
+var RUN_WAIT_MS = 3e4;
+var RETRY_AFTER_MS = 2 * 36e5;
+var TIMER_SLACK_MS = 10 * 6e4;
 var nowOf = (d) => d.now?.() ?? /* @__PURE__ */ new Date();
 var idOf = (d) => d.newId?.() ?? crypto.randomUUID();
 async function sealTokens(d, connectionId, t) {
@@ -22261,10 +22275,23 @@ async function linkAccounts(d, userId, connectionId, bank, provider) {
   }
   if (writes.length) await d.repo.upsertAccounts(userId, writes);
 }
+async function finishedByOtherRun(d, connectionId) {
+  const sleep3 = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  let waited = 0;
+  for (; ; ) {
+    const run = await d.repo.latestSyncRun(connectionId);
+    const running = run?.status === "running" && nowOf(d).getTime() - new Date(run.startedAt).getTime() < RUN_STALE_MS;
+    if (!running) return waited > 0 && run?.status === "success";
+    if (waited >= RUN_WAIT_MS) return false;
+    await sleep3(1500);
+    waited += 1500;
+  }
+}
 async function syncConnection(d, connectionId, trigger, psu) {
   const conn = await d.repo.getConnection(connectionId);
   if (!conn) throw new ProviderError("invalid_request", "Connection not found");
   if (conn.status === "disconnected") return { status: "error", inserted: 0, updated: 0, error: "This bank is disconnected." };
+  if (await finishedByOtherRun(d, conn.id) && trigger !== "reauth") return { status: "success", inserted: 0, updated: 0, error: null };
   const now = nowOf(d);
   const runId = await d.repo.startSyncRun(conn.userId, conn.id, trigger);
   const fail = async (e) => {
@@ -22340,13 +22367,6 @@ async function syncConnection(d, connectionId, trigger, psu) {
     return fail(e);
   }
 }
-async function syncDueConnections(d, minHours = 6) {
-  const cutoff = new Date(nowOf(d).getTime() - minHours * 36e5).toISOString();
-  const due = await d.repo.listConnectionsDueForSync(cutoff);
-  const results = [];
-  for (const c of due) results.push({ connectionId: c.id, result: await syncConnection(d, c.id, "scheduled") });
-  return results;
-}
 async function disconnectBank(d, input) {
   const conn = await d.repo.getConnection(input.connectionId);
   if (!conn || conn.userId !== input.userId) throw new ProviderError("invalid_request", "Connection not found");
@@ -22412,12 +22432,6 @@ function createBankHandler(cfg) {
   return async (req) => {
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-    const cron = req.headers.get("x-cron-secret");
-    if (cron !== null) {
-      if (!cfg.cronSecret || cron !== cfg.cronSecret) return json({ error: "unauthorised" }, 401);
-      const results = await syncDueConnections(cfg.sync);
-      return json({ synced: results.length, failed: results.filter((r) => r.result.status === "error").length });
-    }
     const userId = await cfg.getUserId(req.headers.get("authorization"));
     if (!userId) return json({ error: "unauthorised", message: "Please sign in again." }, 401);
     let body;

@@ -4,7 +4,7 @@
  * per-connection account mapping) without a database.
  */
 import type { Account, MerchantRule, Transaction } from '../src/domain/types'
-import type { AuthState, ServerConnection, ServerRepository, StoredSecrets, SyncRunResult, SyncTrigger } from './sync'
+import type { AuthState, ServerConnection, ServerRepository, StoredSecrets, SyncPreferences, SyncRunInfo, SyncRunResult, SyncTrigger } from './sync'
 
 export class MemoryRepository implements ServerRepository {
   states = new Map<string, AuthState>()
@@ -14,7 +14,9 @@ export class MemoryRepository implements ServerRepository {
   accountProviderIds = new Map<string, string>() // accountId → providerAccountId
   transactions = new Map<string, Transaction>()
   rules: MerchantRule[] = []
-  runs: { id: string; userId: string; connectionId: string; trigger: SyncTrigger; result?: SyncRunResult }[] = []
+  now = () => new Date()
+  syncPreferences = new Map<string, SyncPreferences>()
+  runs: { startedAt: string; id: string; userId: string; connectionId: string; trigger: SyncTrigger; result?: SyncRunResult }[] = []
   reviewThreshold = 0.6
   private seq = 0
 
@@ -86,9 +88,16 @@ export class MemoryRepository implements ServerRepository {
   async getReviewThreshold() {
     return this.reviewThreshold
   }
+  async getSyncPreferences(userId: string) {
+    return this.syncPreferences.get(userId) ?? { autoSync: true, intervalHours: 6 }
+  }
+  async latestSyncRun(connectionId: string): Promise<SyncRunInfo | null> {
+    const r = this.runs.filter((x) => x.connectionId === connectionId).at(-1)
+    return r ? { startedAt: r.startedAt, status: r.result?.status ?? 'running' } : null
+  }
   async startSyncRun(userId: string, connectionId: string, trigger: SyncTrigger) {
     const id = `run-${++this.seq}`
-    this.runs.push({ id, userId, connectionId, trigger })
+    this.runs.push({ startedAt: this.now().toISOString(), id, userId, connectionId, trigger })
     return id
   }
   async finishSyncRun(runId: string, result: SyncRunResult) {

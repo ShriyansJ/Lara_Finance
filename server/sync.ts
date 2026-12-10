@@ -5,6 +5,7 @@
  *   completeConnection → callback: exchange code, store encrypted tokens, link accounts, first sync
  *   syncConnection()   → refresh tokens, fetch balances + transactions, de-duplicate,
  *                        categorise, detect transfers, save, record a sync run
+ *   syncDueConnections() → the background job: refresh every bank whose turn it is
  *   disconnectBank()   → revoke at the provider and delete stored tokens
  *
  * It depends only on the ServerRepository interface (database access) and the
@@ -58,6 +59,17 @@ export interface SyncRunResult {
   error: string | null
 }
 
+/** A person's choices in Settings → Sync. */
+export interface SyncPreferences {
+  autoSync: boolean
+  intervalHours: number
+}
+
+export interface SyncRunInfo {
+  startedAt: string
+  status: 'running' | 'success' | 'error'
+}
+
 export interface ServerRepository {
   createAuthState(s: AuthState): Promise<void>
   /** Returns and deletes the state (single use). */
@@ -82,9 +94,11 @@ export interface ServerRepository {
   saveTransactions(userId: string, upserts: Transaction[], deleteIds: string[]): Promise<void>
   getRules(userId: string): Promise<MerchantRule[]>
   getReviewThreshold(userId: string): Promise<number>
+  getSyncPreferences(userId: string): Promise<SyncPreferences>
 
   startSyncRun(userId: string, connectionId: string, trigger: SyncTrigger): Promise<string>
   finishSyncRun(runId: string, result: SyncRunResult): Promise<void>
+  latestSyncRun(connectionId: string): Promise<SyncRunInfo | null>
 }
 
 export interface SyncDeps {
@@ -93,12 +107,23 @@ export interface SyncDeps {
   tokenKey: CryptoKey
   now?: () => Date
   newId?: () => string
+  sleep?: (ms: number) => Promise<void>
 }
 
 const STATE_TTL_MINUTES = 15
 const FIRST_SYNC_MONTHS = 24
 const OVERLAP_DAYS = 10
 const EXPIRING_SOON_DAYS = 7
+
+/** A run older than this that never finished was cut off; don't wait for it. */
+const RUN_STALE_MS = 2 * 60_000
+const RUN_WAIT_MS = 30_000
+/** After a failed attempt, leave the bank alone for a while (banks allow only ~4 unattended visits a day). */
+const RETRY_AFTER_MS = 2 * 3600_000
+/** The timer isn't exact: without some slack, "every 6 hours" would drift to 6½. */
+const TIMER_SLACK_MS = 10 * 60_000
+/** Start no new bank after this long, so the function is never cut off mid-sync. The rest wait for the next run. */
+const JOB_BUDGET_MS = 75_000
 
 const nowOf = (d: SyncDeps) => d.now?.() ?? new Date()
 const idOf = (d: SyncDeps) => d.newId?.() ?? crypto.randomUUID()
@@ -255,6 +280,24 @@ async function linkAccounts(d: SyncDeps, userId: string, connectionId: string, b
 // 3. Sync
 // ---------------------------------------------------------------------------
 
+/**
+ * If this bank is already being refreshed (the background job and the app can
+ * coincide), wait for that run instead of saving the same payments twice.
+ * Returns true when the other run succeeded, so there is nothing left to do.
+ */
+async function finishedByOtherRun(d: SyncDeps, connectionId: string): Promise<boolean> {
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  let waited = 0
+  for (;;) {
+    const run = await d.repo.latestSyncRun(connectionId)
+    const running = run?.status === 'running' && nowOf(d).getTime() - new Date(run.startedAt).getTime() < RUN_STALE_MS
+    if (!running) return waited > 0 && run?.status === 'success'
+    if (waited >= RUN_WAIT_MS) return false
+    await sleep(1500)
+    waited += 1500
+  }
+}
+
 export async function syncConnection(
   d: SyncDeps,
   connectionId: string,
@@ -264,6 +307,8 @@ export async function syncConnection(
   const conn = await d.repo.getConnection(connectionId)
   if (!conn) throw new ProviderError('invalid_request', 'Connection not found')
   if (conn.status === 'disconnected') return { status: 'error', inserted: 0, updated: 0, error: 'This bank is disconnected.' }
+
+  if ((await finishedByOtherRun(d, conn.id)) && trigger !== 'reauth') return { status: 'success', inserted: 0, updated: 0, error: null }
 
   const now = nowOf(d)
   const runId = await d.repo.startSyncRun(conn.userId, conn.id, trigger)
@@ -348,13 +393,50 @@ export async function syncConnection(
   }
 }
 
-/** Scheduled job (Phase 4 wires this to a cron): sync connections not synced for `minHours`. */
-export async function syncDueConnections(d: SyncDeps, minHours = 6) {
-  const cutoff = new Date(nowOf(d).getTime() - minHours * 3600_000).toISOString()
-  const due = await d.repo.listConnectionsDueForSync(cutoff)
-  const results: { connectionId: string; result: SyncRunResult }[] = []
-  for (const c of due) results.push({ connectionId: c.id, result: await syncConnection(d, c.id, 'scheduled') })
-  return results
+export interface BackgroundSyncReport {
+  synced: number
+  failed: number
+  /** Out of time; the next run picks these up. */
+  postponed: number
+}
+
+/**
+ * The background job. A timer runs it every 30 minutes; each bank is refreshed
+ * when its owner's chosen interval has passed (Settings → Sync), and not at all
+ * if they switched automatic sync off.
+ */
+export async function syncDueConnections(d: SyncDeps): Promise<BackgroundSyncReport> {
+  const started = nowOf(d).getTime()
+  const report: BackgroundSyncReport = { synced: 0, failed: 0, postponed: 0 }
+  const shortest = new Date(started - 6 * 3600_000 + TIMER_SLACK_MS).toISOString()
+  const byUser = new Map<string, ServerConnection[]>()
+  for (const c of await d.repo.listConnectionsDueForSync(shortest)) byUser.set(c.userId, [...(byUser.get(c.userId) ?? []), c])
+
+  await Promise.all(
+    [...byUser].map(async ([userId, connections]) => {
+      try {
+        const prefs = await d.repo.getSyncPreferences(userId)
+        if (!prefs.autoSync) return
+        // One bank at a time per person: each sync pairs transfers against what the previous one saved.
+        for (const c of connections) {
+          if (c.lastSyncedAt && started - new Date(c.lastSyncedAt).getTime() < prefs.intervalHours * 3600_000 - TIMER_SLACK_MS) continue
+          const last = await d.repo.latestSyncRun(c.id)
+          if (last && last.status !== 'success' && started - new Date(last.startedAt).getTime() < RETRY_AFTER_MS - TIMER_SLACK_MS) continue
+          if (nowOf(d).getTime() - started > JOB_BUDGET_MS) {
+            report.postponed++
+            continue
+          }
+          const result = await syncConnection(d, c.id, 'scheduled')
+          if (result.status === 'success') report.synced++
+          else report.failed++
+        }
+      } catch {
+        // One person's problem must not stop everyone else's banks.
+        report.failed++
+      }
+    }),
+  )
+  return report
 }
 
 // ---------------------------------------------------------------------------

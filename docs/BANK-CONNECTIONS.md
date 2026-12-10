@@ -121,8 +121,15 @@ reconnect your banks.
   - Every sync is recorded in the `sync_runs` table.
 - **Disconnect:** revokes access at the provider and deletes the stored tokens.
   You choose whether to keep or delete the history.
-- **Automatic background sync** (when your PC is off) is wired up in Phase 4.
-  The server endpoint already exists and is protected by `CRON_SECRET`.
+- **Background sync:** a timer in the database (`lara-background-sync`, every
+  30 minutes) calls the `background-sync` function, which refreshes each bank
+  when the interval chosen in Settings → Sync has passed. A bank that fails is
+  left alone for 2 hours. `lara-daily-spend` does the same for the midnight
+  spending message. Both are protected by `CRON_SECRET`.
+  - Set up, or repair, with `SUPABASE_ACCESS_TOKEN=… npm run background:setup`
+    (safe to re-run), then `npm run web:deploy`.
+  - Keep the `VAPID_*` keys in `.env.sandbox`: new ones switch off
+    notifications on every phone.
 
 ## Troubleshooting
 | Message | Fix |
