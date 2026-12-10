@@ -26,7 +26,7 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
     if (error instanceof FunctionsHttpError) {
       const payload = await error.context.json().catch(() => null)
       if ((payload?.error === 'not_configured' && !String(body.action).startsWith('push_')) || error.context.status === 404)
-        throw new Error('Bank connections are not set up on your server yet — see docs/BANK-CONNECTIONS.md.')
+        throw new Error("The bank connection service isn't available right now. Please try again later.")
       throw new Error(payload?.message ?? 'The bank service returned an error.')
     }
     throw new Error(friendlyError(error))

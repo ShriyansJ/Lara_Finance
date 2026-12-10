@@ -84,8 +84,8 @@ export function AssistantPage() {
             <span className="flex size-5 items-center justify-center rounded-md brand-gradient">
               <Sparkles className="size-3 text-white" />
             </span>
-            <span className="font-medium text-foreground">Offline analysis mode</span>
-            <span className="hidden sm:inline">· answers are calculated directly from your data on this device · Claude connects in Phase 5</span>
+            <span className="font-medium text-foreground">Worked out on this device</span>
+            <span className="hidden sm:inline">· answers come straight from your transactions, and nothing is sent to an AI service</span>
           </div>
 
           <div className="flex-1 overflow-y-auto px-4 py-5">
@@ -179,8 +179,8 @@ export function AssistantPage() {
           <div className="surface flex gap-3 p-4 text-xs leading-relaxed text-muted-foreground">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-positive" />
             <p>
-              <span className="font-medium text-foreground">Privacy.</span> When Claude is connected, it will only receive aggregated figures for the
-              question asked (e.g. a monthly category total) — never account numbers, raw descriptions or notes — and it has no direct database access.
+              <span className="font-medium text-foreground">Privacy.</span> Your questions are answered on this device. Lara isn't connected to Claude or any other AI
+              service, so your transactions aren't sent to one.
             </p>
           </div>
         </div>

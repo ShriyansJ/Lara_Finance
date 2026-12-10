@@ -37,7 +37,7 @@ export function friendlyError(error: unknown): string {
   if (/Invalid login credentials/i.test(msg)) return 'Email or password is incorrect.'
   if (/Email not confirmed/i.test(msg)) return 'Please confirm your email address first (check your inbox), then sign in.'
   if (/User already registered/i.test(msg)) return 'An account with this email already exists — sign in instead.'
-  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return "Can't reach Supabase. Check your internet connection and project URL."
+  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return "Can't reach Lara's server. Check your internet connection and try again."
   if (/relation .* does not exist|Could not find the table/i.test(msg)) return 'The database tables are missing — run the setup SQL in your Supabase project (see docs/SUPABASE.md).'
   if (/JWT|token/i.test(msg) && e?.status === 401) return 'Your session has expired. Please sign in again.'
   if (/row-level security/i.test(msg)) return 'Permission denied by the database security rules.'

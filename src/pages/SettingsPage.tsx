@@ -84,7 +84,7 @@ import {
   switchToLocalMode,
   uploadLocalBackup,
 } from '@/data/liveSession'
-import { disableDailySpend, enableDailySpend, isDailySpendOn, notificationSupport } from '@/lib/dailySpend'
+import { disableDailySpend, enableDailySpend, inDesktopApp, isDailySpendOn, notificationSupport } from '@/lib/dailySpend'
 import { CloudSetupForm } from '@/components/auth/CloudSetupForm'
 
 const TABS = [
@@ -105,7 +105,7 @@ export function SettingsPage() {
 
   return (
     <PageContainer>
-      <PageHeader title="Settings" description="Configure the app without touching any code" />
+      <PageHeader title="Settings" description="Make Lara work the way you want" />
       <div className="grid grid-cols-1 gap-5 md:grid-cols-[200px_minmax(0,1fr)]">
         <nav className="flex gap-1 overflow-x-auto md:flex-col" aria-label="Settings sections">
           {TABS.map((t) => (
@@ -373,13 +373,20 @@ function BankSettings() {
   )
 }
 
+/** Set to true once the server timer is running (npm run background:setup), so this screen never claims it early. */
+const BACKGROUND_SYNC_LIVE: boolean = false
+
 function SyncSettings() {
   const settings = useFinance((s) => s.settings)
   const update = useFinance((s) => s.updateSettings)
   return (
     <Section
       title="Background sync"
-      description="Lara's server checks your banks for new transactions, even when the app is closed and your devices are off."
+      description={
+        BACKGROUND_SYNC_LIVE
+          ? "Lara's server checks your banks for new transactions, even when the app is closed and your devices are off."
+          : "This will check your banks even when the app is closed. It isn't switched on yet."
+      }
     >
       <SettingRow label="Sync automatically" hint="Opening Lara still refreshes your banks, whether this is on or off">
         <Switch checked={settings.autoSync} onCheckedChange={(v) => update({ autoSync: v })} />
@@ -400,9 +407,11 @@ function SyncSettings() {
         </Select>
       </SettingRow>
       <p className="px-5 py-4 text-xs leading-relaxed text-muted-foreground">
-        {settings.autoSync
-          ? 'For the very latest, open Lara or press sync. If a bank needs reconnecting, Lara shows a warning.'
-          : 'Off. Your banks only refresh when you open Lara or press sync.'}
+        {!BACKGROUND_SYNC_LIVE
+          ? 'For now your banks refresh when you open Lara or press sync. What you choose here is saved for when background sync starts.'
+          : settings.autoSync
+            ? 'For the very latest, open Lara or press sync. If a bank needs reconnecting, Lara shows a warning.'
+            : 'Off. Your banks only refresh when you open Lara or press sync.'}
       </p>
     </Section>
   )
@@ -592,47 +601,18 @@ function AISettings() {
   const update = useFinance((s) => s.updateSettings)
   return (
     <>
-      <Section title="AI assistant" description="Powered by Anthropic Claude from Phase 5. Your API key will live on the server only — never in this app.">
-        <SettingRow label="Enable the assistant" hint="Turn off to hide all AI features">
+      <Section title="Assistant" description="Ask about your spending in plain English. Answers are worked out on this device from your own transactions.">
+        <SettingRow label="Enable the assistant" hint="Turn off to stop the Assistant page taking questions">
           <Switch checked={settings.aiEnabled} onCheckedChange={(v) => update({ aiEnabled: v })} />
         </SettingRow>
-        <SettingRow
-          label="Use Claude for uncertain categories"
-          hint="Only transactions the rules can't categorise are sent, one merchant name and amount at a time"
-        >
-          <Switch checked={settings.aiAutoCategorise} onCheckedChange={(v) => update({ aiAutoCategorise: v })} disabled={!settings.aiEnabled} />
-        </SettingRow>
-        <SettingRow label="Share merchant names" hint="When off, Claude only sees category totals — merchant-specific questions won't work">
-          <Switch checked={settings.aiShareMerchantNames} onCheckedChange={(v) => update({ aiShareMerchantNames: v })} disabled={!settings.aiEnabled} />
-        </SettingRow>
-        <div className="px-5 py-4 text-xs text-muted-foreground">
-          Status: <span className="font-medium text-foreground">offline analysis</span> — questions are answered on this device from your data. Claude is not
-          connected yet.
-        </div>
       </Section>
-      <Section title="What Claude will and won't see">
-        <div className="grid gap-4 p-5 text-sm sm:grid-cols-2">
-          <div>
-            <p className="mb-2 flex items-center gap-1.5 font-medium text-positive">
-              <CircleCheck className="size-4" /> Sent (only when needed)
-            </p>
-            <ul className="ml-5 list-disc space-y-1 text-muted-foreground">
-              <li>Aggregated totals for the question asked</li>
-              <li>Category names and date ranges</li>
-              <li>Merchant names (if allowed above)</li>
-            </ul>
-          </div>
-          <div>
-            <p className="mb-2 flex items-center gap-1.5 font-medium text-negative">
-              <Shield className="size-4" /> Never sent
-            </p>
-            <ul className="ml-5 list-disc space-y-1 text-muted-foreground">
-              <li>Account numbers, sort codes or card numbers</li>
-              <li>Raw bank descriptions and your notes</li>
-              <li>Bank tokens or any credentials</li>
-              <li>Direct database access</li>
-            </ul>
-          </div>
+      <Section title="What the assistant shares">
+        <div className="flex gap-3 p-5 text-sm">
+          <Shield className="mt-0.5 size-4 shrink-0 text-positive" />
+          <p className="text-muted-foreground">
+            <span className="font-medium text-foreground">Nothing.</span> It isn't connected to Claude or any other AI service, so your questions and your
+            transactions aren't sent to one. It does its own sums, which is why it only understands certain kinds of question.
+          </p>
         </div>
       </Section>
     </>
@@ -659,7 +639,7 @@ function CloudSettings() {
   if (mode === 'live') {
     return (
       <>
-        <Section title="Signed in" description="Your real data is stored in your own Supabase project and protected by Row Level Security.">
+        <Section title="Signed in" description="Your data is saved online to your Lara account, so it’s the same on every device you sign in on.">
           <SettingRow label={userEmail ?? 'Signed in'} hint={config ? `Project: ${new URL(config.url).hostname}` : undefined}>
             <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
               <Cloud className="size-4 text-primary" /> {saving > 0 ? 'Saving…' : 'All changes saved'}
@@ -670,7 +650,7 @@ function CloudSettings() {
               <RefreshCw /> Reload
             </Button>
           </SettingRow>
-          <SettingRow label="Sign out" hint="Your data stays safely in the cloud. Nothing is kept on this computer.">
+          <SettingRow label="Sign out" hint="Your data stays in your account. The copy kept on this device is deleted.">
             <Button
               variant="outline"
               size="sm"
@@ -1002,8 +982,8 @@ function LocalBackupSection() {
   if (!present) return null
   return (
     <Section
-      title="Data kept from this computer"
-      description="When you switched to the cloud, your cloud account already had data, so the data from this computer was kept separately instead of being merged."
+      title="Data kept from this device"
+      description="When you switched to the cloud, your cloud account already had data, so the data from this device was kept separately instead of being merged."
     >
       <SettingRow label="Add it to my cloud account" hint="Copies those accounts, transactions, budgets and rules into your cloud account.">
         <Button
@@ -1027,14 +1007,14 @@ function LocalBackupSection() {
           <CloudUpload /> Add to cloud
         </Button>
       </SettingRow>
-      <SettingRow label="Delete the kept copy" hint="Removes it from this computer.">
+      <SettingRow label="Delete the kept copy" hint="Removes it from this device.">
         <Button
           size="sm"
           variant="ghost"
           onClick={() => {
             discardLocalBackup()
             setPresent(false)
-            toast.success('Copy deleted from this computer')
+            toast.success('Copy deleted from this device')
           }}
         >
           <Trash2 /> Delete
@@ -1117,7 +1097,7 @@ function DataSettings() {
   const live = state.mode === 'live'
 
   const exportCsv = () => {
-    downloadFile(`ledgerlight-transactions-${format(new Date(), 'yyyy-MM-dd')}.csv`, transactionsToCsv(state.transactions, state.accounts, state.categories))
+    downloadFile(`lara-transactions-${format(new Date(), 'yyyy-MM-dd')}.csv`, transactionsToCsv(state.transactions, state.accounts, state.categories))
     toast.success('Transactions exported')
   }
   const exportJson = () => {
@@ -1135,7 +1115,7 @@ function DataSettings() {
       subscriptionOverrides,
       transactions,
     }
-    downloadFile(`ledgerlight-backup-${format(new Date(), 'yyyy-MM-dd')}.json`, JSON.stringify(payload, null, 2), 'application/json')
+    downloadFile(`lara-backup-${format(new Date(), 'yyyy-MM-dd')}.json`, JSON.stringify(payload, null, 2), 'application/json')
     toast.success('Full backup exported')
   }
 
@@ -1265,71 +1245,74 @@ function DataSettings() {
 
 function SecuritySettings() {
   const live = useFinance((s) => s.mode === 'live')
-  const items: { label: string; status: 'done' | 'planned'; detail: string }[] = [
+  const items: { label: string; status: 'done' | 'note' | 'missing'; detail: string }[] = [
     {
-      label: 'Read-only bank access',
+      label: 'Lara can only look, never move money',
       status: 'done',
-      detail: 'The app contains no payment or transfer functionality at all.',
+      detail: 'Bank access is read-only, and there is nothing in the app that can make a payment or transfer.',
     },
     {
-      label: 'No banking passwords',
+      label: 'Lara never sees your banking password',
       status: 'done',
-      detail: 'You approve access in your bank’s own app; passwords never pass through Lara.',
+      detail: 'You approve access on your bank’s own website or app, through a regulated Open Banking service called TrueLayer.',
     },
     {
-      label: 'No third-party analytics or trackers',
+      label: 'Bank access keys are encrypted',
       status: 'done',
-      detail: 'The only network connection is to your own Supabase project (live mode).',
+      detail: 'They stay on the server, locked away where the app itself can’t read them.',
     },
     {
-      label: 'Locked-down desktop shell',
+      label: 'Other people using Lara can’t see your data',
       status: 'done',
-      detail: 'Strict Content Security Policy; the window can only talk to Supabase.',
+      detail: 'The database checks every request and only returns what belongs to your login. Whoever runs this copy of Lara manages the database itself.',
     },
     {
-      label: 'Sign-in with Supabase Auth',
+      label: 'No ads or trackers',
       status: 'done',
-      detail: 'Email + password (min. 10 characters). Sessions refresh automatically.',
+      detail: 'Lara doesn’t use advertising, analytics or tracking services.',
     },
+    ...(inDesktopApp()
+      ? [
+          {
+            label: 'Locked-down desktop app',
+            status: 'done' as const,
+            detail: 'The window can only connect to Lara’s own server and can’t load code from other websites.',
+          },
+        ]
+      : []),
+    ...(live
+      ? [
+          {
+            label: 'A copy is kept on this device',
+            status: 'note' as const,
+            detail:
+              'It lets Lara open quickly and work without signal. Lara doesn’t encrypt this copy itself, so keep a passcode on your device. Signing out deletes it.',
+          },
+        ]
+      : []),
     {
-      label: 'Row Level Security in the database',
-      status: 'done',
-      detail: 'Every table only returns your own rows; tested automatically against forged requests.',
-    },
-    {
-      label: 'Real data never cached on this computer',
-      status: 'done',
-      detail: 'In live mode your transactions stay in the database, not in local storage.',
-    },
-    {
-      label: 'Encrypted bank tokens (server-side)',
-      status: 'planned',
-      detail: 'Phase 3 — tokens encrypted at rest in a table the app itself cannot read.',
-    },
-    {
-      label: 'Secrets kept on the server',
-      status: 'planned',
-      detail: 'Phase 3/5 — Open Banking and Claude keys live only in server environment variables.',
-    },
-    {
-      label: 'Two-factor authentication',
-      status: 'planned',
-      detail: 'Phase 6 — authenticator-app MFA via Supabase.',
+      label: 'Two-step sign-in',
+      status: 'missing',
+      detail: 'Signing in only needs your email and password, so use a long password you don’t use anywhere else.',
     },
   ]
   return (
-    <Section title="Security status" description="An honest view of what is protected today and what each phase adds">
+    <Section title="Security status" description="What’s protected, and what isn’t yet">
       {items.map((i) => (
         <div key={i.label} className="flex gap-3 px-5 py-3.5">
           {i.status === 'done' ? (
             <CircleCheck className="mt-0.5 size-4 shrink-0 text-positive" />
+          ) : i.status === 'note' ? (
+            <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           ) : (
             <CircleDashed className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           )}
           <div>
             <p className="text-sm font-medium">
               {i.label}{' '}
-              {i.status === 'planned' && <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">Planned</span>}
+              {i.status === 'missing' && (
+                <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">Not available yet</span>
+              )}
             </p>
             <p className="text-xs text-muted-foreground">{i.detail}</p>
           </div>

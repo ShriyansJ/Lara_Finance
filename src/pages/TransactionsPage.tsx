@@ -381,7 +381,7 @@ export function TransactionsPage() {
           <EmptyState
             icon={ReceiptText}
             title={sorted.length ? 'No transactions match these filters' : 'No transactions yet'}
-            description={sorted.length ? 'Try widening the date range or clearing filters.' : 'Import a bank statement, add one manually, or connect a bank (Phase 3).'}
+            description={sorted.length ? 'Try widening the date range or clearing filters.' : 'Connect a bank, import a statement, or add one by hand.'}
             action={hasFilters ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button> : undefined}
           />
         ) : groups ? (

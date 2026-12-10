@@ -61,7 +61,7 @@ export function AccountsWidget() {
       label: 'Sync',
       icon: RefreshCw,
       onClick: async () => {
-        if (!connections.length) return toast.info('No banks connected yet', { description: 'Connect a bank from the Accounts page once cloud sync is set up.' })
+        if (!connections.length) return toast.info('No banks connected yet', { description: 'You can connect one from the Accounts page.' })
         const r = await syncAll()
         toast.success('Sync finished', { description: `${r.reduce((s, x) => s + x.inserted, 0)} new transactions` })
       },

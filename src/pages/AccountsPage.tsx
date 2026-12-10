@@ -125,7 +125,7 @@ export function AccountsPage() {
           <EmptyState
             icon={Landmark}
             title="No accounts yet"
-            description="Import a statement from Monzo, Revolut or Santander, or add an account to track by hand. Live bank connections arrive in Phase 3."
+            description="Connect your bank to bring in transactions automatically, import a statement, or add an account to track by hand."
             action={
               <div className="flex gap-2">
                 <Button onClick={() => openImport()}>
@@ -520,7 +520,7 @@ function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
                     {busy === o.bank ? <Loader2 className="animate-spin" /> : <ExternalLink />} Connect
                   </Button>
                 ) : (
-                  <span className="rounded-md bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">{live ? 'Not set up' : 'Needs cloud'}</span>
+                  <span className="rounded-md bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">{live ? 'Unavailable' : 'Needs cloud'}</span>
                 ))}
               </div>
             ))}
@@ -554,8 +554,8 @@ function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
             )}
             {live && !bankServer && (
               <p className="rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
-                Bank connections aren't set up on your server yet. Follow docs/BANK-CONNECTIONS.md to set up TrueLayer (start with its sandbox to
-                test). Statement import works in the meantime.
+                Lara can't reach the bank connection service right now. Check your signal, then close this and try again. You can still import a
+                statement.
               </p>
             )}
           </div>

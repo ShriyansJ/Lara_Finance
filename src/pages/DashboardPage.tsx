@@ -32,7 +32,11 @@ export function DashboardPage() {
           <EmptyState
             icon={Landmark}
             title="Let's add your first account"
-            description="Download a statement from Monzo, Revolut or Santander and import it, or add an account to track by hand — categories, budgets and analytics fill in automatically. You can connect your banks directly once cloud sync is set up."
+            description={
+              mode === 'live'
+                ? 'Connect your bank from the Accounts page, import a statement, or add an account to track by hand. Categories and analytics fill in automatically.'
+                : 'Import a statement from Monzo, Revolut or Santander, or add an account to track by hand. To connect a bank directly, set up cloud sync in Settings first.'
+            }
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <Button onClick={() => openImport()}>

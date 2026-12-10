@@ -408,7 +408,7 @@ export function answerQuestion(ctx: AssistantContext, question: string): Assista
   return {
     text: "I can answer questions about your spending, income, savings, merchants, categories, budgets and subscriptions. Try one of the suggestions below, or ask something like *\"How much did I spend on groceries last month?\"*",
     calculation: [],
-    caveats: ['Offline analysis understands a fixed set of question types. Full natural-language answers arrive when Claude is connected (Phase 5).'],
+    caveats: ['The assistant only understands certain kinds of question, so try rewording it if it gets stuck.'],
   }
 }
 
