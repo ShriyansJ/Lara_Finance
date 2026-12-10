@@ -7,6 +7,8 @@ import { importTokenKey } from './crypto'
 import { TrueLayerProvider } from './providers/truelayer'
 import { ProviderError, type BankProvider, type ProviderName } from './providers/types'
 import { SupabaseServerRepository } from './supabaseServerRepository'
+import { SupabasePushRepository } from './supabasePushRepository'
+import { sendPush, type VapidKeys } from './webPush'
 import type { HandlerConfig } from './handlers'
 
 export type Env = (name: string) => string | undefined
@@ -28,6 +30,11 @@ export async function buildHandlerConfig(env: Env): Promise<HandlerConfig> {
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
   const tokenKey = await importTokenKey(env('TOKEN_ENCRYPTION_KEY'))
   const instance: BankProvider = makeProvider(env)
+  const vapid: VapidKeys = {
+    publicKey: env('VAPID_PUBLIC_KEY') ?? '',
+    privateKey: env('VAPID_PRIVATE_KEY') ?? '',
+    subject: env('VAPID_SUBJECT') ?? url,
+  }
   return {
     provider,
     environment: instance.environment,
@@ -41,6 +48,9 @@ export async function buildHandlerConfig(env: Env): Promise<HandlerConfig> {
         return instance
       },
     },
+    ...(vapid.publicKey && vapid.privateKey
+      ? { push: { repo: new SupabasePushRepository(db), send: (device, message) => sendPush(device, message, vapid) } }
+      : {}),
     getUserId: async (authorization) => {
       const token = authorization?.replace(/^Bearer\s+/i, '')
       if (!token) return null

@@ -21603,6 +21603,148 @@ var SupabaseServerRepository = class {
   }
 };
 
+// server/supabasePushRepository.ts
+var MAX_DEVICES_PER_USER = 10;
+function check2(res) {
+  if (res.error) throw new Error(`Database error: ${res.error.message ?? "unknown"}`);
+  return res.data;
+}
+var SupabasePushRepository = class {
+  constructor(db) {
+    this.db = db;
+  }
+  get table() {
+    return this.db.from("push_subscriptions");
+  }
+  async saveDevice(d) {
+    check2(
+      await this.table.upsert(
+        { user_id: d.userId, endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth, time_zone: d.timeZone, updated_at: (/* @__PURE__ */ new Date()).toISOString() },
+        { onConflict: "endpoint" }
+      )
+    );
+    const rows = check2(await this.table.select("id").eq("user_id", d.userId).order("updated_at", { ascending: false }));
+    const extra = rows.slice(MAX_DEVICES_PER_USER).map((r) => r.id);
+    if (extra.length) check2(await this.table.delete().in("id", extra));
+  }
+  async removeDevice(userId, endpoint) {
+    check2(await this.table.delete().eq("user_id", userId).eq("endpoint", endpoint));
+  }
+  async removeDeviceById(id) {
+    check2(await this.table.delete().eq("id", id));
+  }
+  async listDevices() {
+    const out = [];
+    for (let from = 0; ; from += 1e3) {
+      const rows = check2(await this.table.select("id, user_id, endpoint, p256dh, auth, time_zone, last_day").order("id").range(from, from + 999));
+      out.push(...rows.map((r) => ({ id: r.id, userId: r.user_id, endpoint: r.endpoint, p256dh: r.p256dh, auth: r.auth, timeZone: r.time_zone, lastDay: r.last_day })));
+      if (rows.length < 1e3) return out;
+    }
+  }
+  async claimDay(id, day) {
+    const rows = check2(await this.table.update({ last_day: day }).eq("id", id).or(`last_day.is.null,last_day.lt.${day}`).select("id"));
+    return rows.length > 0;
+  }
+  async restoreDay(id, previous) {
+    check2(await this.table.update({ last_day: previous }).eq("id", id));
+  }
+};
+
+// server/webPush.ts
+var ALLOWED_HOSTS = ["push.apple.com", "fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com"];
+function isPushEndpoint(endpoint) {
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === "https:" && !u.port && !u.username && endpoint.length <= 1e3 && ALLOWED_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+var enc = new TextEncoder();
+function fromBase64Url(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+function toBase64Url(b) {
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function concat(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+function privateJwk(publicRaw, d) {
+  return { kty: "EC", crv: "P-256", x: toBase64Url(publicRaw.slice(1, 33)), y: toBase64Url(publicRaw.slice(33, 65)), d, ext: true };
+}
+async function hkdf(salt, ikm, info, bytes) {
+  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, bytes * 8));
+}
+async function encryptForDevice(plaintext, target, fixed) {
+  const ecdh = { name: "ECDH", namedCurve: "P-256" };
+  const devicePublic = fromBase64Url(target.p256dh);
+  const deviceKey = await crypto.subtle.importKey("raw", devicePublic, ecdh, false, []);
+  let ownPublic;
+  let ownPrivate;
+  if (fixed) {
+    ownPublic = fromBase64Url(fixed.publicKey);
+    ownPrivate = await crypto.subtle.importKey("jwk", privateJwk(ownPublic, fixed.privateKey), ecdh, false, ["deriveBits"]);
+  } else {
+    const pair = await crypto.subtle.generateKey(ecdh, true, ["deriveBits"]);
+    ownPublic = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    ownPrivate = pair.privateKey;
+  }
+  const salt = fixed ? fromBase64Url(fixed.salt) : crypto.getRandomValues(new Uint8Array(16));
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: deviceKey }, ownPrivate, 256));
+  const ikm = await hkdf(fromBase64Url(target.auth), shared, concat(enc.encode("WebPush: info\0"), devicePublic, ownPublic), 32);
+  const cek = await hkdf(salt, ikm, concat(enc.encode("Content-Encoding: aes128gcm\0")), 16);
+  const nonce = await hkdf(salt, ikm, concat(enc.encode("Content-Encoding: nonce\0")), 12);
+  const aes = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aes, concat(plaintext, new Uint8Array([2]))));
+  const recordSize = new Uint8Array([0, 0, 16, 0]);
+  return concat(salt, recordSize, new Uint8Array([ownPublic.length]), ownPublic, sealed);
+}
+async function vapidHeader(endpoint, keys, now = /* @__PURE__ */ new Date()) {
+  const part = (v) => toBase64Url(enc.encode(JSON.stringify(v)));
+  const unsigned = `${part({ typ: "JWT", alg: "ES256" })}.${part({
+    aud: new URL(endpoint).origin,
+    exp: Math.floor(now.getTime() / 1e3) + 12 * 3600,
+    sub: keys.subject
+  })}`;
+  const alg = { name: "ECDSA", namedCurve: "P-256" };
+  const key = await crypto.subtle.importKey("jwk", privateJwk(fromBase64Url(keys.publicKey), keys.privateKey), alg, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(unsigned)));
+  return `vapid t=${unsigned}.${toBase64Url(sig)}, k=${keys.publicKey}`;
+}
+async function sendPush(target, message, keys, fetchFn = fetch) {
+  if (!isPushEndpoint(target.endpoint)) return "gone";
+  try {
+    const res = await fetchFn(target.endpoint, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(15e3),
+      headers: {
+        Authorization: await vapidHeader(target.endpoint, keys),
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        // Phone off at midnight? Keep trying until midday, then drop it.
+        TTL: String(12 * 3600),
+        Urgency: "high",
+        Topic: message.tag
+      },
+      body: await encryptForDevice(enc.encode(JSON.stringify(message)), target)
+    });
+    if (res.ok) return "sent";
+    return res.status === 404 || res.status === 410 ? "gone" : "failed";
+  } catch {
+    return "failed";
+  }
+}
+
 // server/bootstrap.ts
 function makeProvider(env) {
   return new TrueLayerProvider({
@@ -21619,6 +21761,11 @@ async function buildHandlerConfig(env) {
   const db = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const tokenKey = await importTokenKey(env("TOKEN_ENCRYPTION_KEY"));
   const instance = makeProvider(env);
+  const vapid = {
+    publicKey: env("VAPID_PUBLIC_KEY") ?? "",
+    privateKey: env("VAPID_PRIVATE_KEY") ?? "",
+    subject: env("VAPID_SUBJECT") ?? url
+  };
   return {
     provider,
     environment: instance.environment,
@@ -21632,6 +21779,7 @@ async function buildHandlerConfig(env) {
         return instance;
       }
     },
+    ...vapid.publicKey && vapid.privateKey ? { push: { repo: new SupabasePushRepository(db), send: (device, message) => sendPush(device, message, vapid) } } : {},
     getUserId: async (authorization) => {
       const token = authorization?.replace(/^Bearer\s+/i, "");
       if (!token) return null;
@@ -22202,6 +22350,9 @@ async function syncConnection(d, connectionId, trigger, psu) {
     return fail(e);
   }
 }
+
+// server/dailySpend.ts
+var FRESH_MS = 10 * 6e4;
 
 // server/handlers.ts
 var escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

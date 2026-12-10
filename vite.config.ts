@@ -36,6 +36,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2}'],
+        importScripts: ['push-sw.js'], // shows notifications
+        // One self-contained file, so the notification handler is registered the moment the worker
+        // starts. Loaded later, a phone waking Lara for a message would find nobody listening.
+        inlineWorkboxRuntime: true,
+        globIgnores: ['push-sw.js'],
         navigateFallback: 'index.html',
         runtimeCaching: [],
         cleanupOutdatedCaches: true,

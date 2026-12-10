@@ -218,7 +218,7 @@ describe('supabase/setup.sql (the file you paste into Supabase)', () => {
     await fresh.exec(SUPABASE_STUB)
     await fresh.exec(readFileSync(join(__dirname, '..', 'setup.sql'), 'utf8'))
     const t = await fresh.query<{ n: number }>(`select count(*)::int as n from information_schema.tables where table_schema = 'public'`)
-    expect(t.rows[0].n).toBe(14)
+    expect(t.rows[0].n).toBe(15)
     await fresh.close()
   }, 60_000)
 })
@@ -295,3 +295,29 @@ describe('supported banks', () => {
   })
 })
 
+
+describe('notification devices', () => {
+  const ins = (endpoint: string, user = A) =>
+    asServer(`insert into public.push_subscriptions (user_id, endpoint, p256dh, auth, time_zone) values ($1, $2, $3, $4, 'Europe/London')`, [user, endpoint, 'k'.repeat(87), 'a'.repeat(22)])
+
+  it('are only visible to the server', async () => {
+    await ins('https://web.push.apple.com/device-a')
+    await expect(as(A, 'select * from public.push_subscriptions')).rejects.toThrow(/permission denied/)
+    await expect(as(null, 'select * from public.push_subscriptions')).rejects.toThrow(/permission denied/)
+  })
+
+  it('can only point at real push services', async () => {
+    await ins('https://fcm.googleapis.com/fcm/send/abc')
+    await expect(ins('https://evil.com/push.apple.com/')).rejects.toThrow(/check/)
+    await expect(ins('https://evilpush.apple.com/')).rejects.toThrow(/check/)
+    await expect(ins('http://web.push.apple.com/x')).rejects.toThrow(/check/)
+  })
+
+  it('disappear with the account', async () => {
+    const C = '44444444-4444-4444-8444-444444444444'
+    await asAdmin(`insert into auth.users (id, email) values ('${C}', 'c@example.com')`)
+    await ins('https://web.push.apple.com/device-c', C)
+    await asAdmin(`delete from auth.users where id = '${C}'`)
+    expect((await asServer('select 1 from public.push_subscriptions where user_id = $1', [C])).rows).toHaveLength(0)
+  })
+})

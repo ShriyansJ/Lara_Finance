@@ -25,7 +25,7 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
   if (error) {
     if (error instanceof FunctionsHttpError) {
       const payload = await error.context.json().catch(() => null)
-      if (payload?.error === 'not_configured' || error.context.status === 404)
+      if ((payload?.error === 'not_configured' && !String(body.action).startsWith('push_')) || error.context.status === 404)
         throw new Error('Bank connections are not set up on your server yet — see docs/BANK-CONNECTIONS.md.')
       throw new Error(payload?.message ?? 'The bank service returned an error.')
     }
@@ -39,4 +39,7 @@ export const bankApi = {
   connect: (bank: BankId, connectionId?: string) => call<{ url: string }>({ action: 'connect', bank, connectionId }),
   sync: (connectionId: string) => call<ServerSyncResult>({ action: 'sync', connectionId }),
   disconnect: (connectionId: string) => call<{ ok: true }>({ action: 'disconnect', connectionId }),
+  pushSubscribe: (subscription: PushSubscriptionJSON, timeZone: string, welcome: boolean) =>
+    call<{ ok: true }>({ action: 'push_subscribe', subscription, timeZone, welcome }),
+  pushUnsubscribe: (endpoint: string) => call<{ ok: true }>({ action: 'push_unsubscribe', endpoint }),
 }

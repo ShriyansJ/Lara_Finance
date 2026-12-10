@@ -84,6 +84,7 @@ import {
   switchToLocalMode,
   uploadLocalBackup,
 } from '@/data/liveSession'
+import { disableDailySpend, enableDailySpend, isDailySpendOn, notificationSupport } from '@/lib/dailySpend'
 import { CloudSetupForm } from '@/components/auth/CloudSetupForm'
 
 const TABS = [
@@ -238,6 +239,7 @@ function GeneralSettings() {
           <LaraPhotoMenu />
         </SettingRow>
       </Section>
+      <NotificationSection />
       <Section title="Regional" description="Currency and calendar preferences">
         <SettingRow label="Main currency" hint="Totals and charts are shown in this currency. Foreign-currency accounts (e.g. Revolut EUR) are converted.">
           <Select value={settings.baseCurrency} onValueChange={(v) => update({ baseCurrency: v })}>
@@ -295,6 +297,52 @@ function GeneralSettings() {
         </SettingRow>
       </Section>
     </>
+  )
+}
+
+function NotificationSection() {
+  const signedIn = useFinance((s) => s.mode === 'live')
+  const support = notificationSupport()
+  const [on, setOn] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    void isDailySpendOn().then(setOn)
+  }, [])
+
+  if (!signedIn) return null
+
+  const toggle = async (next: boolean) => {
+    setBusy(true)
+    try {
+      await (next ? enableDailySpend() : disableDailySpend())
+      setOn(next)
+      toast.success(next ? 'Daily spending message is on' : 'Daily spending message is off', next ? { description: 'A test notification is on its way to this device.' } : undefined)
+    } catch (e) {
+      setOn(await isDailySpendOn())
+      toast.error("Couldn't change notifications", { description: e instanceof Error ? e.message : undefined })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const help = {
+    ready: null,
+    blocked: 'Notifications are blocked for Lara on this device. Allow them in your device settings, then come back here.',
+    needs_home_screen: 'On iPhone, open Lara from your Home Screen (not Safari) to turn this on. If it isn’t there yet: Share → Add to Home Screen.',
+    unsupported: 'Turn this on in Lara on your phone — it isn’t available here.',
+  }[support]
+
+  return (
+    <Section title="Notifications" description="Sent to this device only, even when Lara is closed">
+      <SettingRow label="Daily spending" hint="Just after midnight, a short message with what you spent that day. Nothing is sent on days you spend £0.">
+        <span className="inline-flex items-center gap-2">
+          {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          <Switch checked={on === true} disabled={busy || on === null || support !== 'ready'} onCheckedChange={(v) => void toggle(v)} aria-label="Daily spending notification" />
+        </span>
+      </SettingRow>
+      {help && <p className="px-5 pb-4 text-xs leading-relaxed text-muted-foreground">{help}</p>}
+    </Section>
   )
 }
 

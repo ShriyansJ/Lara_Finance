@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS, liveBank, useFinance, type FinanceStore } from '@/sto
 import { bankApi } from './bankApi'
 import { openExternal } from '@/lib/openExternal'
 import { disableLock } from '@/lib/appLock'
+import { disableDailySpend, refreshDailySpend } from '@/lib/dailySpend'
 import { connectionsDueForAutoSync } from '@/lib/autoSync'
 import { clearOfflineSnapshot, isNetworkError, loadOfflineSnapshot, saveOfflineSnapshot, type OfflineSnapshot } from '@/lib/offlineCache'
 import type { ConnectableBank } from '@/domain/types'
@@ -202,6 +203,7 @@ async function onSession(session: Session | null) {
   useFinance.setState({ userEmail: session.user.email ?? null })
   await reload()
   void maybeAutoSync()
+  void refreshDailySpend()
 }
 
 // ---------------------------------------------------------------------------
@@ -549,6 +551,8 @@ function confirmationRedirect(): string | undefined {
 }
 
 export async function signOut() {
+  // While still signed in: this device must not keep getting the account's messages.
+  await Promise.race([disableDailySpend().catch(() => undefined), sleep(4000)])
   await clearOfflineSnapshot()
   const db = getSupabase()
   if (db) {
@@ -580,6 +584,7 @@ export async function deleteAccount(password: string) {
   }
   // The account is gone: forget it on this device too.
   disableLock(email)
+  await disableDailySpend().catch(() => undefined)
   await clearOfflineSnapshot()
   for (const key of [PENDING_KEY, BACKUP_KEY]) {
     try {

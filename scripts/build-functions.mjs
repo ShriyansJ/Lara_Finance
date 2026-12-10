@@ -8,6 +8,7 @@ const root = join(import.meta.dirname, '..')
 const fns = [
   { name: 'bank', entry: 'server/edge/bank.ts' },
   { name: 'bank-callback', entry: 'server/edge/bankCallback.ts' },
+  { name: 'daily-spend', entry: 'server/edge/dailySpend.ts' },
 ]
 for (const fn of fns) {
   const outDir = join(root, 'supabase', 'functions', fn.name)

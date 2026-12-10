@@ -8,6 +8,8 @@
  *     disconnect  → revoke + delete tokens
  *     delete_account → {password, confirm:'DELETE'}: re-checks the password, revokes
  *                      every bank connection, then deletes the login and all data
+ *     push_subscribe   → this device wants the daily spending message {subscription, timeZone, welcome}
+ *     push_unsubscribe → this device no longer wants it {endpoint}
  *   POST /bank  with header x-cron-secret → scheduled sync of all due connections
  *   GET  /bank-callback?code&state  (public; the bank redirects here)
  *
@@ -15,6 +17,8 @@
  */
 import { completeConnection, connectBank, disconnectAllBanks, disconnectBank, syncConnection, syncDueConnections, type SyncDeps } from './sync'
 import { ProviderError, type ProviderName, type PsuContext } from './providers/types'
+import { isTimeZone, type PushRepository } from './dailySpend'
+import { isPushEndpoint, type PushMessage, type PushResult, type PushTarget } from './webPush'
 import { OPEN_BANKING_BANKS, isConnectableBank, type BankId } from '../src/domain/types'
 
 export interface HandlerConfig {
@@ -32,6 +36,11 @@ export interface HandlerConfig {
     verifyPassword: (authorization: string, password: string) => Promise<boolean>
     /** Permanently deletes the login; every table cascades from auth.users. */
     deleteUser: (userId: string) => Promise<void>
+  }
+  /** Phone notifications. Absent = not set up on this server. */
+  push?: {
+    repo: PushRepository
+    send: (device: PushTarget, message: PushMessage) => Promise<PushResult>
   }
 }
 
@@ -60,6 +69,16 @@ function psuFrom(req: Request): PsuContext | undefined {
   return ip && ua ? { ipAddress: ip, userAgent: ua.slice(0, 200) } : undefined
 }
 
+/** The browser's PushSubscription.toJSON(), checked before it is stored or contacted. */
+function parseSubscription(v: unknown): PushTarget | null {
+  const s = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
+  const { p256dh, auth } = s?.keys ?? {}
+  if (typeof s?.endpoint !== 'string' || !isPushEndpoint(s.endpoint)) return null
+  // A 65-byte public key and a 16-byte secret, base64url.
+  if (typeof p256dh !== 'string' || !/^[\w-]{87}=?$/.test(p256dh) || typeof auth !== 'string' || !/^[\w-]{22}(==)?$/.test(auth)) return null
+  return { endpoint: s.endpoint, p256dh, auth }
+}
+
 export function createBankHandler(cfg: HandlerConfig) {
   return async (req: Request): Promise<Response> => {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
@@ -76,7 +95,7 @@ export function createBankHandler(cfg: HandlerConfig) {
     const userId = await cfg.getUserId(req.headers.get('authorization'))
     if (!userId) return json({ error: 'unauthorised', message: 'Please sign in again.' }, 401)
 
-    let body: { action?: string; bank?: string; connectionId?: string; password?: unknown; confirm?: unknown }
+    let body: { action?: string; bank?: string; connectionId?: string; password?: unknown; confirm?: unknown; subscription?: unknown; timeZone?: unknown; welcome?: unknown; endpoint?: unknown }
     try {
       body = await req.json()
     } catch {
@@ -119,6 +138,28 @@ export function createBankHandler(cfg: HandlerConfig) {
             return json({ error: 'wrong_password', message: 'That password is not right.' }, 403)
           await disconnectAllBanks(cfg.sync, userId)
           await cfg.accounts.deleteUser(userId)
+          return json({ ok: true })
+        }
+        case 'push_subscribe': {
+          if (!cfg.push) return json({ error: 'not_configured', message: 'Notifications are not set up on the server yet.' }, 503)
+          const target = parseSubscription(body.subscription)
+          if (!target || typeof body.timeZone !== 'string' || body.timeZone.length > 64 || !isTimeZone(body.timeZone))
+            return json({ error: 'bad_request', message: "This device's notification details weren't accepted." }, 400)
+          await cfg.push.repo.saveDevice({ ...target, userId, timeZone: body.timeZone })
+          if (body.welcome !== true) return json({ ok: true })
+          const result = await cfg.push.send(target, {
+            title: 'Daily spending is on',
+            body: "Just after midnight, you'll get what you spent that day.",
+            tag: 'daily-spend',
+          })
+          if (result === 'sent') return json({ ok: true })
+          await cfg.push.repo.removeDevice(userId, target.endpoint)
+          return json({ error: 'push_failed', message: "The test message couldn't be delivered to this device. Please try again." }, 502)
+        }
+        case 'push_unsubscribe': {
+          if (!cfg.push) return json({ ok: true })
+          if (typeof body.endpoint !== 'string') return json({ error: 'bad_request', message: 'Invalid device' }, 400)
+          await cfg.push.repo.removeDevice(userId, body.endpoint)
           return json({ ok: true })
         }
         default:
