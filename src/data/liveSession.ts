@@ -9,7 +9,7 @@
 import { toast } from 'sonner'
 import { FunctionsHttpError, type Session } from '@supabase/supabase-js'
 import { DEFAULT_CATEGORIES } from '@/domain/categories'
-import { DEFAULT_SETTINGS, liveBank, useFinance, type FinanceStore } from '@/store/financeStore'
+import { DEFAULT_SETTINGS, isApplyingTracking, liveBank, useFinance, type FinanceStore } from '@/store/financeStore'
 import { bankApi } from './bankApi'
 import { openExternal } from '@/lib/openExternal'
 import { disableLock } from '@/lib/appLock'
@@ -17,7 +17,7 @@ import { disableDailySpend, refreshDailySpend } from '@/lib/dailySpend'
 import { connectionsDueForAutoSync } from '@/lib/autoSync'
 import { clearOfflineSnapshot, isNetworkError, loadOfflineSnapshot, saveOfflineSnapshot, type OfflineSnapshot } from '@/lib/offlineCache'
 import type { ConnectableBank } from '@/domain/types'
-import { computeChanges, type SyncableState } from './changeSet'
+import { computeChanges, reuseUnchanged, type SyncableState } from './changeSet'
 import { applyChanges, deleteAllFinancialData, isEmptyChangeSet, loadSnapshot } from './supabaseRepository'
 import { friendlyError, getSupabase, requireSupabase } from './supabaseClient'
 import { getBackendConfig } from './backendConfig'
@@ -32,7 +32,14 @@ let authSubscription: { unsubscribe: () => void } | null = null
 let pendingConsent = false
 /** True while an automatic background bank refresh is running. */
 let autoSyncing = false
-let offlineToastAt = 0
+let readOnlyToastAt = 0
+/** The first load after opening (signing in is announced twice: by the saved login and by an event). */
+let opening: { user: string; done: Promise<void> } | null = null
+/** Loads are numbered so a slow, older answer never replaces a newer one. */
+let loadStarted = 0
+let loadShown = 0
+/** Counts edits, so a load that was already under way doesn't undo one. */
+let edits = 0
 
 function syncableNow(): SyncableState {
   const s = useFinance.getState()
@@ -52,14 +59,35 @@ function syncableNow(): SyncableState {
 /** Keep a copy of what's on screen for when there's no signal (only real, fully-loaded cloud data). */
 function cacheForOffline() {
   const s = useFinance.getState()
-  if (s.mode !== 'live' || s.liveStatus !== 'ready' || s.offlineSince || !userId) return
+  if (s.mode !== 'live' || s.liveStatus !== 'ready' || s.offlineSince || s.catchingUp || !userId) return
   void saveOfflineSnapshot({ userId, email: s.userEmail, savedAt: new Date().toISOString(), data: syncableNow() })
 }
 
 /** Show the copy saved on this device, read-only, because the cloud can't be reached. */
 function showOffline(snap: OfflineSnapshot) {
   userId = snap.userId
-  setRemote({ ...snap.data, userEmail: snap.email, liveStatus: 'ready', liveError: null, offlineSince: snap.savedAt })
+  setRemote({ ...snap.data, userEmail: snap.email, liveStatus: 'ready', liveError: null, offlineSince: snap.savedAt, catchingUp: false })
+}
+
+/**
+ * Opening Lara: show this device's saved copy straight away, instead of a spinner,
+ * while the latest data loads. Only for the person whose login is saved here, and
+ * still behind the Face ID lock. A login that turns out to be no longer valid ends
+ * on the sign-in screen as usual.
+ */
+async function showSavedCopy(forUser: string | null) {
+  if (!forUser || readJson(PENDING_KEY)) return
+  const saved = await loadOfflineSnapshot()
+  const s = useFinance.getState()
+  if (!saved || saved.userId !== forUser || s.mode !== 'live' || s.liveStatus === 'ready' || s.liveStatus === 'signed_out' || loadShown) return
+  userId = forUser
+  setRemote({ ...saved.data, userEmail: saved.email, liveStatus: 'ready', liveError: null, offlineSince: null, catchingUp: true })
+}
+
+/** Who is signed in according to the login saved on this device (not checked with the server yet). */
+function savedLoginUser(): string | null {
+  const id = readJson<{ user?: { id?: unknown } }>(AUTH_STORAGE_KEY)?.user?.id
+  return typeof id === 'string' ? id : null
 }
 
 /**
@@ -89,11 +117,12 @@ const sleep = (ms: number) => new Promise<'timeout'>((r) => setTimeout(() => r('
 
 /** If loading is slow because there's no signal, show the saved copy instead of a spinner. */
 async function showOfflineIfUnreachable(forUser: string | null) {
-  if (useFinance.getState().liveStatus === 'ready') return
+  const upToDate = () => useFinance.getState().liveStatus === 'ready' && !useFinance.getState().catchingUp
+  if (upToDate()) return
   const saved = await loadOfflineSnapshot()
   if (!saved || (forUser && saved.userId !== forUser)) return
   if (await cloudReachable()) return
-  if (useFinance.getState().liveStatus !== 'ready') showOffline(saved)
+  if (!upToDate()) showOffline(saved)
 }
 
 /** Start connecting a bank: get a consent link from the server and open it in the browser. */
@@ -118,7 +147,7 @@ function enqueue(task: () => Promise<void>) {
     .then(task)
     .catch(async (err) => {
       toast.error("Couldn't save your last change", { description: `${friendlyError(err)} Reloading your data from the cloud.` })
-      await reload()
+      await reload({ waitForSaves: false })
     })
     .finally(() => useFinance.setState((s) => ({ saving: Math.max(0, s.saving - 1) })))
 }
@@ -129,8 +158,10 @@ function startChangeWatcher() {
     if (applyingRemote || next.mode !== 'live' || next.liveStatus !== 'ready' || prev.liveStatus !== 'ready' || !userId) return
     const uid = userId
 
-    // Offline copy is read-only: undo the edit rather than lose it silently later.
-    if (next.offlineSince) {
+    // A saved copy is read-only: undo the edit rather than lose it silently later,
+    // or overwrite something newer in the cloud.
+    if (next.offlineSince || next.catchingUp) {
+      if (isApplyingTracking()) return // recalculated balances: fine to show, never saved from here
       const changes = computeChanges(prev, next)
       if (isEmptyChangeSet(changes)) return
       setRemote({
@@ -144,9 +175,10 @@ function startChangeWatcher() {
         settings: prev.settings,
         connections: prev.connections,
       })
-      if (Date.now() - offlineToastAt > 4000) {
-        offlineToastAt = Date.now()
-        toast("You're offline", { description: "Changes can't be saved until you're back online." })
+      if (Date.now() - readOnlyToastAt > 4000) {
+        readOnlyToastAt = Date.now()
+        if (next.offlineSince) toast("You're offline", { description: "Changes can't be saved until you're back online." })
+        else toast('One moment', { description: 'Still getting your latest data. Try that again in a second.' })
       }
       return
     }
@@ -154,6 +186,7 @@ function startChangeWatcher() {
     // "Delete all my data" is done with one server-side call instead of thousands of row deletes.
     if (prev.transactions.length > 0 && next.transactions.length === 0 && next.accounts.length === 0 && prev.accounts.length > 0) {
       const db = requireSupabase()
+      edits++
       enqueue(async () => {
         await deleteAllFinancialData(db)
       })
@@ -163,6 +196,7 @@ function startChangeWatcher() {
     const changes = computeChanges(prev, next)
     if (isEmptyChangeSet(changes)) return
     const db = requireSupabase()
+    edits++
     enqueue(() => applyChanges(db, uid, changes))
   })
 }
@@ -190,10 +224,27 @@ async function onSession(session: Session | null) {
       subscriptionOverrides: [],
       categories: DEFAULT_CATEGORIES,
       offlineSince: null,
+      catchingUp: false,
     })
+    loadShown = 0
     return
   }
-  if (userId === session.user.id && useFinance.getState().liveStatus === 'ready' && !useFinance.getState().offlineSince) return
+  const user = session.user.id
+  const s = useFinance.getState()
+  if (userId === user && s.liveStatus === 'ready' && !s.offlineSince && !s.catchingUp) return
+  if (opening?.user === user) return opening.done
+  const done = openAccount(session)
+  opening = { user, done }
+  try {
+    await done
+  } finally {
+    if (opening?.done === done) opening = null
+  }
+}
+
+async function openAccount(session: Session) {
+  // Someone else's copy can't be on screen (it belongs to the saved login), but never mix two accounts.
+  if (userId && userId !== session.user.id) setRemote({ liveStatus: 'loading', catchingUp: false, offlineSince: null })
   userId = session.user.id
   try {
     localStorage.setItem(SIGNED_IN_BEFORE_KEY, '1')
@@ -210,6 +261,7 @@ async function onSession(session: Session | null) {
 // Moving data from "this computer" into the cloud
 // ---------------------------------------------------------------------------
 
+const AUTH_STORAGE_KEY = 'ledgerlight.auth' // where supabaseClient.ts keeps the login
 const PENDING_KEY = 'ledgerlight.pending-upload'
 const SIGNED_IN_BEFORE_KEY = 'lara.signed-in-before'
 
@@ -301,8 +353,19 @@ export async function uploadLocalBackup() {
   return n
 }
 
-/** Fetch everything for the signed-in user and replace what's in memory. */
-export async function reload() {
+/** Everything from the cloud, taken at a moment when none of your edits were still on their way there. */
+async function loadLatest(db: NonNullable<ReturnType<typeof getSupabase>>, waitForSaves: boolean) {
+  for (let tries = 0; ; tries++) {
+    if (waitForSaves) await queue
+    const before = edits
+    const snap = await loadSnapshot(db)
+    // You changed something while this was loading: it may be missing here, so load again.
+    if (before === edits || tries === 3) return snap
+  }
+}
+
+/** Fetch everything for the signed-in user. Only what actually changed is replaced on screen. */
+export async function reload({ waitForSaves = true } = {}) {
   const db = getSupabase()
   if (!db || !userId) return
   // Only the first load shows the loading screen. Refreshing data you can already see happens
@@ -310,16 +373,23 @@ export async function reload() {
   const initial = useFinance.getState().liveStatus !== 'ready'
   if (initial) useFinance.setState({ liveStatus: 'loading', liveError: null })
   const forUser = userId
-  const slow = initial ? setTimeout(() => void showOfflineIfUnreachable(forUser), OFFLINE_AFTER_MS) : null
+  const number = ++loadStarted
+  const slow = initial || useFinance.getState().catchingUp ? setTimeout(() => void showOfflineIfUnreachable(forUser), OFFLINE_AFTER_MS) : null
+  if (initial) void showSavedCopy(forUser)
   try {
-    const snap = await loadSnapshot(db)
+    const snap = await loadLatest(db, waitForSaves)
+    if (userId !== forUser || number < loadShown) return // signed out, or a newer load got here first
+    loadShown = number
     setRemote({
-      ...snap,
-      categories: snap.categories.length ? snap.categories : DEFAULT_CATEGORIES,
-      settings: snap.settings ?? useFinance.getState().settings ?? DEFAULT_SETTINGS,
+      ...reuseUnchanged(syncableNow(), {
+        ...snap,
+        categories: snap.categories.length ? snap.categories : DEFAULT_CATEGORIES,
+        settings: snap.settings ?? useFinance.getState().settings ?? DEFAULT_SETTINGS,
+      }),
       liveStatus: 'ready',
       liveError: null,
       offlineSince: null,
+      catchingUp: false,
     })
     if (!useFinance.getState().bankServer) void refreshBankServerStatus()
     if (await handlePendingUpload(useFinance.getState())) {
@@ -328,13 +398,14 @@ export async function reload() {
     }
     cacheForOffline()
   } catch (err) {
+    if (userId !== forUser) return
     if (isNetworkError(err)) {
       const s = useFinance.getState()
       // Already showing data: keep it on screen and say it's offline.
       if (s.liveStatus === 'ready') {
         if (!s.offlineSince) {
           const saved = await loadOfflineSnapshot()
-          setRemote({ offlineSince: saved?.userId === userId ? saved.savedAt : new Date().toISOString() })
+          setRemote({ offlineSince: saved?.userId === userId ? saved.savedAt : new Date().toISOString(), catchingUp: false })
         }
         return
       }
@@ -343,7 +414,7 @@ export async function reload() {
       setRemote({ liveStatus: 'error', liveError: "You're offline and there's no saved copy of your data on this device yet. Connect to the internet and try again." })
       return
     }
-    setRemote({ liveStatus: 'error', liveError: friendlyError(err) })
+    setRemote({ liveStatus: 'error', liveError: friendlyError(err), catchingUp: false })
   } finally {
     if (slow) clearTimeout(slow)
   }
@@ -363,7 +434,7 @@ export async function retryOnline(): Promise<boolean> {
  */
 export async function maybeAutoSync(now = Date.now()) {
   const s = useFinance.getState()
-  if (autoSyncing || s.mode !== 'live' || s.liveStatus !== 'ready' || s.offlineSince) return
+  if (autoSyncing || s.mode !== 'live' || s.liveStatus !== 'ready' || s.offlineSince || s.catchingUp) return
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return
   if (Object.values(s.syncing).some(Boolean)) return
   const stale = connectionsDueForAutoSync(s.connections, now)
@@ -372,9 +443,10 @@ export async function maybeAutoSync(now = Date.now()) {
   try {
     let added = 0
     for (const c of stale) {
-      const r = await useFinance.getState().syncConnection(c.id)
+      const r = await useFinance.getState().syncConnection(c.id, { refresh: false })
       added += r.inserted
     }
+    await reload()
     if (added > 0) toast.success(`${added} new transaction${added === 1 ? '' : 's'}`, { description: 'Your banks were updated automatically.' })
   } finally {
     autoSyncing = false
@@ -387,7 +459,6 @@ function registerBankActions() {
     await queue // make sure local edits are saved first
     try {
       const r = await bankApi.sync(connectionId)
-      await reload()
       return {
         ok: r.status === 'success',
         inserted: r.inserted,
@@ -396,10 +467,10 @@ function registerBankActions() {
         message: r.status === 'success' ? (r.inserted + r.updated === 0 ? 'Up to date — no new transactions' : `${r.inserted} new, ${r.updated} updated`) : (r.error ?? 'Sync failed'),
       }
     } catch (e) {
-      await reload()
       return { ok: false, inserted: 0, updated: 0, unchanged: 0, message: e instanceof Error ? e.message : 'Sync failed' }
     }
   }
+  liveBank.refresh = () => reload()
   liveBank.reconnect = async (connectionId) => {
     const conn = useFinance.getState().connections.find((c) => c.id === connectionId)
     if (!conn || conn.bank === 'manual') return { ok: false, inserted: 0, updated: 0, unchanged: 0, message: 'Connection not found' }
@@ -461,6 +532,8 @@ export async function startLiveSession() {
     setRemote({ liveStatus: 'error', liveError: 'Cloud storage is not configured on this device. Add your Supabase project in Settings, or use this computer only.' })
     return
   }
+  // Checking the login needs the network (it's renewed every hour), so don't wait for it to show something.
+  void showSavedCopy(savedLoginUser())
   authSubscription?.unsubscribe()
   authSubscription = db.auth.onAuthStateChange((_event, session) => {
     // Defer: Supabase recommends not awaiting other calls inside this callback.

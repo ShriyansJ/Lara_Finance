@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { computeChanges, type SyncableState } from './changeSet'
+import { computeChanges, reuseUnchanged, type SyncableState } from './changeSet'
 import { applyChanges, isEmptyChangeSet } from './supabaseRepository'
 import * as m from './mappers'
 import { validateBackendConfig } from './backendConfig'
@@ -108,5 +108,42 @@ describe('backend config validation', () => {
     expect(validateBackendConfig('https://abcd.supabase.co', serviceJwt)).toMatch(/service_role/)
     expect(validateBackendConfig('http://abcd.supabase.co', 'sb_publishable_1')).toMatch(/https/)
     expect(validateBackendConfig('https://evil.example.com', 'sb_publishable_1')).toMatch(/supabase\.co/)
+  })
+})
+
+describe('reuseUnchanged (refreshing from the cloud)', () => {
+  const copy = (s: SyncableState): SyncableState => structuredClone(s)
+
+  it('keeps the very same lists when nothing changed, so nothing is redrawn', () => {
+    const merged = reuseUnchanged(base, copy(base))
+    for (const k of Object.keys(base) as (keyof SyncableState)[]) expect(merged[k]).toBe(base[k])
+  })
+
+  it('replaces only the rows that changed', () => {
+    const fresh = copy(base)
+    fresh.transactions[3] = { ...fresh.transactions[3], amountMinor: -1 }
+    const merged = reuseUnchanged(base, fresh)
+    expect(merged.transactions).not.toBe(base.transactions)
+    expect(merged.transactions[3].amountMinor).toBe(-1)
+    expect(merged.transactions[4]).toBe(base.transactions[4])
+    expect(merged.accounts).toBe(base.accounts)
+  })
+
+  it('follows the cloud for added, removed and reordered rows', () => {
+    const fresh = copy(base)
+    const [first, second, ...rest] = fresh.transactions
+    fresh.transactions = [second, first, ...rest.slice(1), { ...first, id: 'new' }]
+    const merged = reuseUnchanged(base, fresh)
+    expect(merged.transactions.map((t) => t.id)).toEqual(fresh.transactions.map((t) => t.id))
+    expect(merged.transactions[0]).toBe(base.transactions[1])
+  })
+
+  it('notices a change inside balance tracking', () => {
+    const tracking = { sourceAccountId: 'a', labels: ['to savings'], anchorMinor: 100, anchorAt: '2026-12-01T00:00:00.000Z' }
+    const prev = { ...base, accounts: [{ ...base.accounts[0], tracking }] }
+    const same = reuseUnchanged(prev, copy(prev))
+    expect(same.accounts).toBe(prev.accounts)
+    const moved = reuseUnchanged(prev, { ...copy(prev), accounts: [{ ...base.accounts[0], tracking: { ...tracking, anchorMinor: 200 } }] })
+    expect(moved.accounts[0].tracking?.anchorMinor).toBe(200)
   })
 })

@@ -8,6 +8,10 @@ const MAX_PULL = 96
  * Phone-style pull to refresh on a scrolling container: drag down while at the
  * very top, let go past the threshold, and `onRefresh` runs. Touch only, so it
  * never interferes with a mouse or trackpad.
+ *
+ * Taking over a drag means the phone has to ask this code before it may scroll,
+ * which makes scrolling feel heavy. So the part that can do that only listens
+ * while the page is at the very top; everywhere else the phone scrolls freely.
  */
 export function usePullToRefresh(ref: RefObject<HTMLElement | null>, onRefresh: () => Promise<unknown>) {
   const [pull, setPull] = useState(0)
@@ -42,6 +46,7 @@ export function usePullToRefresh(ref: RefObject<HTMLElement | null>, onRefresh: 
     const onEnd = () => {
       if (startY === null) return
       startY = null
+      watchAtTop()
       const go = distance >= PULL_THRESHOLD
       distance = 0
       if (!go) return setPull(0)
@@ -56,11 +61,22 @@ export function usePullToRefresh(ref: RefObject<HTMLElement | null>, onRefresh: 
         })
     }
 
+    let watching = false
+    const watchAtTop = () => {
+      const atTop = el.scrollTop <= 0
+      if (atTop === watching || (!atTop && startY !== null)) return
+      watching = atTop
+      if (atTop) el.addEventListener('touchmove', onMove, { passive: false })
+      else el.removeEventListener('touchmove', onMove)
+    }
+
+    watchAtTop()
+    el.addEventListener('scroll', watchAtTop, { passive: true })
     el.addEventListener('touchstart', onStart, { passive: true })
-    el.addEventListener('touchmove', onMove, { passive: false })
     el.addEventListener('touchend', onEnd)
     el.addEventListener('touchcancel', onEnd)
     return () => {
+      el.removeEventListener('scroll', watchAtTop)
       el.removeEventListener('touchstart', onStart)
       el.removeEventListener('touchmove', onMove)
       el.removeEventListener('touchend', onEnd)

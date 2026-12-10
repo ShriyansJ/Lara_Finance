@@ -64,14 +64,32 @@ function check<T>(res: { data: T | null; error: unknown }): T {
   return res.data as T
 }
 
-async function selectAll(db: SupabaseClient, table: string, order: string, ascending = false) {
-  const rows: Record<string, unknown>[] = []
-  for (let from = 0; ; from += PAGE) {
-    const page = check(await db.from(table).select('*').order(order, { ascending }).range(from, from + PAGE - 1))
-    rows.push(...page)
-    if (page.length < PAGE) break
+/**
+ * Every row of a table. The first page also says how many rows there are, so the
+ * rest are fetched at the same time instead of one after another.
+ * `tieBreak` is a unique column: without it, rows sharing the same `order` value
+ * could be repeated or missed where one page ends and the next begins.
+ */
+async function selectAll(db: SupabaseClient, table: string, order: string, ascending = false, tieBreak?: string) {
+  const page = (from: number, count?: 'exact') => {
+    const q = db.from(table).select('*', { count }).order(order, { ascending })
+    return (tieBreak ? q.order(tieBreak) : q).range(from, from + PAGE - 1)
   }
-  return rows
+  const first = await page(0, 'exact')
+  const rows: Record<string, unknown>[] = check(first)
+  if (rows.length < PAGE) return rows
+  const total = first.count
+  if (total === null) {
+    for (let from = PAGE; ; from += PAGE) {
+      const next = check(await page(from)) as Record<string, unknown>[]
+      rows.push(...next)
+      if (next.length < PAGE) return rows
+    }
+  }
+  const starts: number[] = []
+  for (let from = PAGE; from < total; from += PAGE) starts.push(from)
+  const rest = await Promise.all(starts.map(async (from) => check(await page(from)) as Record<string, unknown>[]))
+  return rows.concat(...rest)
 }
 
 function chunks<T>(items: T[], size = CHUNK): T[][] {
@@ -91,7 +109,7 @@ export async function loadSnapshot(db: SupabaseClient): Promise<Snapshot> {
     selectAll(db, 'budgets', 'created_at', true),
     selectAll(db, 'subscriptions', 'created_at', true),
     selectAll(db, 'transaction_notes', 'transaction_id', true),
-    selectAll(db, 'transactions', 'booked_at', false),
+    selectAll(db, 'transactions', 'booked_at', false, 'id'),
   ])
   const noteMap = new Map(notes.map((n) => [n.transaction_id as string, n.body as string]))
   return {

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { format, formatDistanceToNowStrict } from 'date-fns'
 import {
@@ -42,10 +42,7 @@ import { Button } from '@/components/ui/button'
 import { budgetProgress } from '@/domain/finance'
 import { useIsDark } from '@/hooks/useTheme'
 import { useCategoryLookup } from '@/hooks/useFinanceData'
-import { TransactionDetailSheet } from '@/components/transactions/TransactionDetailSheet'
-import { AddTransactionDialog } from '@/components/transactions/AddTransactionDialog'
 import { PageSkeleton } from '@/components/common/PageSkeleton'
-import { ImportStatementDialog } from '@/components/import/ImportStatementDialog'
 import { useUI } from '@/store/uiStore'
 import { setAmountsHidden, useAmountsHidden } from '@/lib/privacy'
 import { photoPosition, useLaraPhoto } from '@/lib/laraPhotos'
@@ -53,6 +50,15 @@ import { useAppName } from '@/lib/appName'
 import { PULL_THRESHOLD, usePullToRefresh } from '@/hooks/usePullToRefresh'
 import { reload, retryOnline } from '@/data/liveSession'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+
+// Pop-ups load in the background after Lara opens (see preloadScreens), so opening isn't held up by them.
+const loadDetail = () => import('@/components/transactions/TransactionDetailSheet')
+const loadAdd = () => import('@/components/transactions/AddTransactionDialog')
+const loadImport = () => import('@/components/import/ImportStatementDialog')
+const TransactionDetailSheet = lazy(() => loadDetail().then((m) => ({ default: m.TransactionDetailSheet })))
+const AddTransactionDialog = lazy(() => loadAdd().then((m) => ({ default: m.AddTransactionDialog })))
+const ImportStatementDialog = lazy(() => loadImport().then((m) => ({ default: m.ImportStatementDialog })))
+export const preloadDialogs = () => Promise.all([loadDetail(), loadAdd(), loadImport()])
 
 // Small per-device UI preferences (not financial data).
 const pref = {
@@ -450,7 +456,10 @@ function MobileNav() {
   const moreActive = ['/bills', '/budgets', '/subscriptions', '/assistant', '/settings'].some((p) => location.pathname.startsWith(p))
   const go = (to: string) => (setMore(false), navigate(to))
   const tabIndex = TABS.findIndex((t) => ('end' in t ? location.pathname === t.to : location.pathname.startsWith(t.to)))
-  const activeIndex = moreActive ? TABS.length : tabIndex
+  // The highlight moves the moment you tap; the page itself follows as soon as it's ready.
+  const [tapped, setTapped] = useState<number | null>(null)
+  useEffect(() => setTapped(null), [location.key])
+  const activeIndex = tapped ?? (moreActive ? TABS.length : tabIndex)
   const extra = [
     { label: 'Upcoming bills', icon: CalendarDays, onClick: () => go('/bills') },
     { label: 'Needs review', icon: ListChecks, onClick: () => go('/transactions?review=1') },
@@ -466,14 +475,13 @@ function MobileNav() {
     <>
       <nav aria-label="Main" className="glass-tabbar z-30 flex md:hidden" style={{ '--tabs': TABS.length + 1 } as React.CSSProperties}>
         <span aria-hidden className="glass-lens" style={{ '--i': Math.max(0, activeIndex), opacity: activeIndex < 0 ? 0 : 1 } as React.CSSProperties} />
-        {TABS.map((t) => (
+        {TABS.map((t, i) => (
           <NavLink
             key={t.to}
             to={t.to}
             end={'end' in t}
-            className={({ isActive }) =>
-              cn('tab-item relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium', isActive ? 'active text-primary' : 'text-muted-foreground')
-            }
+            onClick={() => setTapped(i)}
+            className={cn('tab-item relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium', activeIndex === i ? 'active text-primary' : 'text-muted-foreground')}
           >
             <t.icon className="size-[22px]" />
             {t.label}
@@ -482,7 +490,7 @@ function MobileNav() {
         ))}
         <button
           onClick={() => setMore(true)}
-          className={cn('tab-item relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium', moreActive ? 'active text-primary' : 'text-muted-foreground')}
+          className={cn('tab-item relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium', activeIndex === TABS.length ? 'active text-primary' : 'text-muted-foreground')}
         >
           <Menu className="size-[22px]" />
           More
@@ -504,6 +512,26 @@ function MobileNav() {
           </div>
         </SheetContent>
       </Sheet>
+    </>
+  )
+}
+
+/** True from the first time `open` is, so a pop-up is only built when it's needed (and can still animate closed). */
+function useOpenedOnce(open: boolean) {
+  const [opened, setOpened] = useState(open)
+  if (open && !opened) setOpened(true)
+  return opened
+}
+
+function GlobalDialogs() {
+  const detail = useOpenedOnce(useUI((s) => s.openTransactionId !== null))
+  const add = useOpenedOnce(useUI((s) => s.addTransactionOpen))
+  const importing = useOpenedOnce(useUI((s) => s.importDialog !== null))
+  return (
+    <>
+      <Suspense fallback={null}>{detail && <TransactionDetailSheet />}</Suspense>
+      <Suspense fallback={null}>{add && <AddTransactionDialog />}</Suspense>
+      <Suspense fallback={null}>{importing && <GlobalImportDialog />}</Suspense>
     </>
   )
 }
@@ -584,7 +612,9 @@ function OfflineBanner() {
   )
 }
 
-function PullIndicator({ pull, refreshing }: { pull: number; refreshing: boolean }) {
+/** Keeps the drag distance to itself, so pulling redraws only this circle and not the whole page. */
+function PullIndicator({ scroller }: { scroller: RefObject<HTMLElement | null> }) {
+  const { pull, refreshing } = usePullToRefresh(scroller, refreshEverything)
   if (!pull && !refreshing) return null
   const ready = pull >= PULL_THRESHOLD
   return (
@@ -606,7 +636,6 @@ function PullIndicator({ pull, refreshing }: { pull: number; refreshing: boolean
 
 export function AppShell() {
   const mainRef = useRef<HTMLElement>(null)
-  const { pull, refreshing } = usePullToRefresh(mainRef, refreshEverything)
   const [collapsed, setCollapsed] = useState(() => pref.get('sidebarCollapsed') === '1')
   // Auto-collapse on narrow windows.
   useEffect(() => {
@@ -631,15 +660,13 @@ export function AppShell() {
       <main ref={mainRef} className="relative min-w-0 flex-1 overflow-y-auto overscroll-y-contain pb-(--tabbar-space) md:pb-0">
         <TopBar />
         <OfflineBanner />
-        <PullIndicator pull={pull} refreshing={refreshing} />
+        <PullIndicator scroller={mainRef} />
         <Suspense fallback={<PageSkeleton />}>
           <Outlet />
         </Suspense>
       </main>
       <MobileNav />
-      <TransactionDetailSheet />
-      <AddTransactionDialog />
-      <GlobalImportDialog />
+      <GlobalDialogs />
     </div>
   )
 }

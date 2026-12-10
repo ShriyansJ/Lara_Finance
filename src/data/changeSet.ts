@@ -36,6 +36,44 @@ function diff<T>(prev: T[], next: T[], key: (t: T) => string) {
 
 const byId = (x: { id: string }) => x.id
 
+function sameItem(a: object, b: object): boolean {
+  const x = a as Record<string, unknown>
+  const y = b as Record<string, unknown>
+  const keys = Object.keys(x)
+  if (keys.length !== Object.keys(y).length) return false
+  return keys.every((k) => x[k] === y[k] || (typeof x[k] === 'object' && typeof y[k] === 'object' && JSON.stringify(x[k]) === JSON.stringify(y[k])))
+}
+
+/** Keep the objects we already have for rows that haven't changed, and the whole list if none have. */
+function reuse<T extends object>(prev: T[], next: T[], key: (t: T) => string): T[] {
+  if (!prev.length) return next.length ? next : prev
+  const before = new Map(prev.map((x) => [key(x), x]))
+  const out = next.map((item) => {
+    const old = before.get(key(item))
+    return old && sameItem(old, item) ? old : item
+  })
+  return out.length === prev.length && out.every((x, i) => x === prev[i]) ? prev : out
+}
+
+/**
+ * Fresh data from the cloud, but with everything that is the same as what's on
+ * screen left as the same objects. A refresh that brings nothing new then
+ * changes nothing, so no screen has to be recalculated or redrawn.
+ */
+export function reuseUnchanged(prev: SyncableState, next: SyncableState): SyncableState {
+  return {
+    connections: reuse(prev.connections, next.connections, byId),
+    accounts: reuse(prev.accounts, next.accounts, byId),
+    categories: reuse(prev.categories, next.categories, byId),
+    rules: reuse(prev.rules, next.rules, byId),
+    importBatches: reuse(prev.importBatches, next.importBatches, byId),
+    transactions: reuse(prev.transactions, next.transactions, byId),
+    budgets: reuse(prev.budgets, next.budgets, byId),
+    subscriptionOverrides: reuse(prev.subscriptionOverrides, next.subscriptionOverrides, (o) => o.merchantKey),
+    settings: prev.settings && sameItem(prev.settings, next.settings) ? prev.settings : next.settings,
+  }
+}
+
 export function computeChanges(prev: SyncableState, next: SyncableState): ChangeSet {
   return {
     connections: diff(prev.connections, next.connections, byId),

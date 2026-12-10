@@ -1,7 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { hasSmartParts, matchesSearch, parseSearch } from '@/domain/search'
-import { endOfDay, format, isToday, isYesterday, startOfDay, startOfMonth, startOfYear, subDays, subMonths } from 'date-fns'
+import { addDays, endOfDay, format, isToday, isYesterday, startOfDay, startOfMonth, startOfYear, subDays, subMonths } from 'date-fns'
 import { ArrowDownUp, CalendarDays, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleAlert, Download, FileUp, FilterX, Plus, ReceiptText, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { useFinance } from '@/store/financeStore'
@@ -10,6 +10,7 @@ import { useSortedTransactions } from '@/hooks/useFinanceData'
 import { totals, type DateRange } from '@/domain/finance'
 import type { Transaction, TransactionKind } from '@/domain/types'
 import { transactionsToCsv, downloadFile } from '@/lib/csv'
+import { derived } from '@/lib/derived'
 import { PageContainer, PageHeader, EmptyState } from '@/components/common/Page'
 import { StatusBanner } from '@/components/common/StatusBanner'
 import { Money } from '@/components/common/Money'
@@ -26,9 +27,11 @@ type DatePreset = 'all' | '7d' | '30d' | 'month' | 'last_month' | '3m' | 'year' 
 type SortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc'
 type TypeFilter = 'all' | TransactionKind
 
-const PAGE = 120
-/** Days shown at a time when transactions are grouped by day. */
-const DAY_PAGE = 60
+/** Rows (or days) drawn at first; more are added as you scroll towards the end. */
+const PAGE = 40
+const DAY_PAGE = 24
+/** Fewer days at a time when they're all open, because each one is many rows. */
+const OPEN_DAY_PAGE = 8
 
 function presetToRange(p: DatePreset, from: string, to: string): DateRange | null {
   const now = new Date()
@@ -94,7 +97,7 @@ export function TransactionsPage() {
   const [allOpen, setAllOpen] = useState(false)
   const resetPaging = () => {
     setLimit(PAGE)
-    setDayLimit(DAY_PAGE)
+    setDayLimit(allOpen ? OPEN_DAY_PAGE : DAY_PAGE)
   }
 
   const category = params.get('category') ?? 'all'
@@ -139,20 +142,25 @@ export function TransactionsPage() {
     return list
   }, [sorted, type, category, account, reviewOnly, datePreset, from, to, parsed, sort, accounts])
 
-  const summary = useMemo(() => totals(filtered), [filtered])
-  const reviewCount = useMemo(() => sorted.filter((t) => t.needsReview).length, [sorted])
-  const visible = filtered.slice(0, limit)
+  const summary = derived([filtered], 'totals', () => totals(filtered))
+  const reviewCount = derived([sorted], 'review-count', () => sorted.filter((t) => t.needsReview).length)
+  const visible = useMemo(() => filtered.slice(0, limit), [filtered, limit])
 
   // One collapsible row per day (date sorts only). Paged by days, not transactions.
   const groups = useMemo(() => {
     if (sort !== 'date_desc' && sort !== 'date_asc') return null
     const out: { key: string; date: Date; items: Transaction[]; net: number }[] = []
+    let g: (typeof out)[number] | undefined
+    let start = 0
+    let end = 0
     for (const t of filtered) {
-      const d = startOfDay(new Date(t.bookedAt))
-      const key = format(d, 'yyyy-MM-dd')
-      let g = out[out.length - 1]
-      if (!g || g.key !== key) {
-        g = { key, date: d, items: [], net: 0 }
+      const at = Date.parse(t.bookedAt)
+      // Most transactions are on the same day as the one before: only work out the date when the day changes.
+      if (!g || at < start || at >= end) {
+        const date = startOfDay(at)
+        start = date.getTime()
+        end = addDays(date, 1).getTime()
+        g = { key: format(date, 'yyyy-MM-dd'), date, items: [], net: 0 }
         out.push(g)
       }
       g.items.push(t)
@@ -174,6 +182,7 @@ export function TransactionsPage() {
   const setAll = (open: boolean) => {
     setAllOpen(open)
     setOpenDays(new Set())
+    setDayLimit(open ? OPEN_DAY_PAGE : DAY_PAGE)
   }
 
   const hasFilters = search || type !== 'all' || category !== 'all' || account !== 'all' || datePreset !== 'all' || reviewOnly
@@ -388,7 +397,7 @@ export function TransactionsPage() {
                     aria-controls={`day-${g.key}`}
                     className={cn(
                       'flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-accent/60',
-                      open && 'sticky top-0 z-[1] bg-card/95 backdrop-blur',
+                      open && 'sticky top-0 z-[1] bg-card',
                     )}
                   >
                     <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
@@ -401,9 +410,7 @@ export function TransactionsPage() {
                   </button>
                   {open && (
                     <div id={`day-${g.key}`} className="mb-2 ml-5 flex flex-col border-l pl-2 animate-in fade-in-0 slide-in-from-top-1 duration-150">
-                      {g.items.map((t) => (
-                        <TransactionRow key={t.id} tx={t} />
-                      ))}
+                      <Rows items={g.items} />
                     </div>
                   )}
                 </div>
@@ -412,28 +419,50 @@ export function TransactionsPage() {
           </div>
         ) : (
           <div className="flex flex-col p-2">
-            {visible.map((t) => (
-              <TransactionRow key={t.id} tx={t} />
-            ))}
+            <Rows items={visible} />
           </div>
         )}
         {groups
           ? groups.length > dayLimit && (
-              <div className="flex justify-center border-t p-3">
-                <Button variant="ghost" size="sm" onClick={() => setDayLimit((l) => l + DAY_PAGE)}>
-                  Show more days ({(groups.length - dayLimit).toLocaleString('en-GB')} remaining)
-                </Button>
-              </div>
+              <ShowMore key={dayLimit} onMore={() => setDayLimit((l) => l + (allOpen ? OPEN_DAY_PAGE : DAY_PAGE))}>
+                Show more days ({(groups.length - dayLimit).toLocaleString('en-GB')} remaining)
+              </ShowMore>
             )
           : filtered.length > limit && (
-              <div className="flex justify-center border-t p-3">
-                <Button variant="ghost" size="sm" onClick={() => setLimit((l) => l + PAGE)}>
-                  Show more ({(filtered.length - limit).toLocaleString('en-GB')} remaining)
-                </Button>
-              </div>
+              <ShowMore key={limit} onMore={() => setLimit((l) => l + PAGE)}>
+                Show more ({(filtered.length - limit).toLocaleString('en-GB')} remaining)
+              </ShowMore>
             )}
       </div>
     </PageContainer>
+  )
+}
+
+const Rows = memo(function Rows({ items }: { items: Transaction[] }) {
+  return items.map((t) => <TransactionRow key={t.id} tx={t} />)
+})
+
+/** The end of the list: adds more by itself just before you scroll to it. Still a button, for keyboards. */
+function ShowMore({ onMore, children }: { onMore: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const latest = useRef(onMore)
+  latest.current = onMore
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && latest.current(), {
+      root: el.closest('main'),
+      rootMargin: '0px 0px 900px 0px',
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div ref={ref} className="flex justify-center border-t p-3">
+      <Button variant="ghost" size="sm" onClick={onMore}>
+        {children}
+      </Button>
+    </div>
   )
 }
 

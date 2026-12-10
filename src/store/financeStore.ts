@@ -143,7 +143,8 @@ interface FinanceActions {
   deleteAccount: (id: string) => void
   importStatement: (input: StatementImportInput) => StatementImportResult
   undoImport: (batchId: string) => number
-  syncConnection: (connectionId: string) => Promise<SyncOutcome>
+  /** `refresh: false` when syncing several banks: the caller loads the results once at the end. */
+  syncConnection: (connectionId: string, opts?: { refresh?: boolean }) => Promise<SyncOutcome>
   syncAll: () => Promise<SyncOutcome[]>
   reauthoriseConnection: (connectionId: string) => Promise<SyncOutcome>
   disconnectConnection: (connectionId: string, deleteData: boolean) => Promise<void>
@@ -162,6 +163,8 @@ interface SessionState {
   bankServer: BankServerStatus | null
   /** Set while showing the copy saved on this device because the cloud can't be reached (ISO time of that copy). */
   offlineSince: string | null
+  /** Cloud mode: showing this device's saved copy for a moment while the latest data loads (read-only until then). */
+  catchingUp: boolean
 }
 
 export type FinanceStore = FinanceData & FinanceActions & SessionState
@@ -209,9 +212,11 @@ const SAMPLE_BUDGETS: Omit<Budget, 'id' | 'createdAt'>[] = [
  */
 export const liveBank: {
   sync: ((connectionId: string) => Promise<SyncOutcome>) | null
+  /** Load what the server saved. Called once after syncing, however many banks there were. */
+  refresh: (() => Promise<void>) | null
   reconnect: ((connectionId: string) => Promise<SyncOutcome>) | null
   disconnect: ((connectionId: string) => Promise<void>) | null
-} = { sync: null, reconnect: null, disconnect: null }
+} = { sync: null, refresh: null, reconnect: null, disconnect: null }
 
 export const useFinance = create<FinanceStore>()(
   persist(
@@ -221,6 +226,7 @@ export const useFinance = create<FinanceStore>()(
       liveStatus: 'off',
       liveError: null,
       offlineSince: null,
+      catchingUp: false,
       userEmail: null,
       saving: 0,
       bankServer: null,
@@ -247,7 +253,7 @@ export const useFinance = create<FinanceStore>()(
         if (!get().sampleData) return
         set({ ...emptyData(get().settings), mode: get().mode })
       },
-      resetToEmpty: (mode) => set({ ...emptyData(get().settings), mode, syncing: {}, liveStatus: mode === 'live' ? 'signed_out' : 'off', userEmail: null, offlineSince: null }),
+      resetToEmpty: (mode) => set({ ...emptyData(get().settings), mode, syncing: {}, liveStatus: mode === 'live' ? 'signed_out' : 'off', userEmail: null, offlineSince: null, catchingUp: false }),
       // In live mode this local change is mirrored to the database by liveSession
       // (which calls the server-side delete function for efficiency).
       deleteAllData: () =>
@@ -475,7 +481,7 @@ export const useFinance = create<FinanceStore>()(
         return removed.size
       },
 
-      syncConnection: async (connectionId) => {
+      syncConnection: async (connectionId, { refresh = true } = {}) => {
         const conn = get().connections.find((c) => c.id === connectionId)
         if (!conn) return { ok: false, inserted: 0, updated: 0, unchanged: 0, message: 'Connection not found' }
         if (conn.status === 'expired' || conn.status === 'disconnected') {
@@ -486,7 +492,9 @@ export const useFinance = create<FinanceStore>()(
           if (get().mode === 'live') {
             // Real banks: the server fetches from the provider; we never fake a sync.
             if (!liveBank.sync) throw new Error('Cloud mode is still starting — try again in a moment.')
-            return await liveBank.sync(connectionId)
+            const outcome = await liveBank.sync(connectionId)
+            if (refresh) await liveBank.refresh?.()
+            return outcome
           }
           // Bank connections only exist in cloud mode (the server holds the bank access).
           throw new Error('Bank syncing needs cloud mode — set it up in Settings → Account & cloud.')
@@ -500,10 +508,11 @@ export const useFinance = create<FinanceStore>()(
 
       syncAll: async () => {
         const ids = get().connections.filter((c) => c.status !== 'disconnected' && c.status !== 'expired').map((c) => c.id)
-        // One at a time in live mode: each sync reloads your data afterwards.
+        // One at a time in live mode: the server pairs transfers against what the previous bank saved.
         if (get().mode === 'live') {
           const out: SyncOutcome[] = []
-          for (const id of ids) out.push(await get().syncConnection(id))
+          for (const id of ids) out.push(await get().syncConnection(id, { refresh: false }))
+          if (ids.length) await liveBank.refresh?.()
           return out
         }
         return Promise.all(ids.map((id) => get().syncConnection(id)))
@@ -581,8 +590,8 @@ export const useFinance = create<FinanceStore>()(
         // read-only offline copy lives separately in IndexedDB; see src/lib/offlineCache.ts.)
         // Local mode: your data is kept in this app's storage on this computer.
         if (s.mode === 'live') return { mode: s.mode, initialised: s.initialised, settings: s.settings } as unknown as FinanceStore
-        const { syncing: _a, liveStatus: _b, liveError: _c, userEmail: _d, saving: _e, bankServer: _f, offlineSince: _g, ...rest } = s
-        void [_a, _b, _c, _d, _e, _f, _g]
+        const { syncing: _a, liveStatus: _b, liveError: _c, userEmail: _d, saving: _e, bankServer: _f, offlineSince: _g, catchingUp: _h, ...rest } = s
+        void [_a, _b, _c, _d, _e, _f, _g, _h]
         return Object.fromEntries(Object.entries(rest).filter(([, v]) => typeof v !== 'function')) as unknown as FinanceStore
       },
     },
@@ -593,6 +602,9 @@ export const useFinance = create<FinanceStore>()(
 // their connected account. Deferred so a cloud reload finishes first and the
 // recomputed balance is then saved like any other change.
 let trackingScheduled = false
+let applyingTracking = false
+/** True while the store is being updated with recalculated balances (not something you did). */
+export const isApplyingTracking = () => applyingTracking
 function scheduleTracking() {
   if (trackingScheduled) return
   trackingScheduled = true
@@ -600,7 +612,13 @@ function scheduleTracking() {
     trackingScheduled = false
     const s = useFinance.getState()
     const accounts = applyBalanceTracking(s.accounts, s.transactions)
-    if (accounts !== s.accounts) useFinance.setState({ accounts })
+    if (accounts === s.accounts) return
+    applyingTracking = true
+    try {
+      useFinance.setState({ accounts })
+    } finally {
+      applyingTracking = false
+    }
   })
 }
 useFinance.subscribe((next, prev) => {

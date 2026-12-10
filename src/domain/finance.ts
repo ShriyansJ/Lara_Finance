@@ -36,8 +36,8 @@ export interface DateRange {
 }
 
 export function inRange(tx: Transaction, range: DateRange) {
-  const d = new Date(tx.bookedAt)
-  return d >= range.start && d <= range.end
+  const t = Date.parse(tx.bookedAt)
+  return t >= range.start.getTime() && t <= range.end.getTime()
 }
 
 export function countsTowardTotals(tx: Transaction) {

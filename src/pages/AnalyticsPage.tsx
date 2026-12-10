@@ -37,6 +37,8 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useAfterPaint } from '@/hooks/useAfterPaint'
+import { derived, hourKey } from '@/lib/derived'
 import { pctChange } from '@/lib/stats'
 import { cn } from '@/lib/utils'
 
@@ -73,6 +75,7 @@ export function AnalyticsPage() {
   const openTx = useUI((s) => s.openTransaction)
   const openImport = useUI((s) => s.openImport)
   const now = useMemo(() => new Date(), [])
+  const painted = useAfterPaint()
   const [preset, setPreset] = useState<Preset>('6m')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -81,7 +84,7 @@ export function AnalyticsPage() {
   const range = useMemo(() => rangeFor(preset, from, to, now), [preset, from, to, now])
   const prev = useMemo(() => previousRange(range), [range])
 
-  const data = useMemo(() => {
+  const data = derived([transactions], `analytics:${preset}:${from}:${to}:${weekStartsOn}:${hourKey()}`, () => {
     const t = totals(transactions, range)
     const p = totals(transactions, prev)
     const days = daysInRange(range)
@@ -97,10 +100,10 @@ export function AnalyticsPage() {
       .sort((a, b) => a.baseAmountMinor - b.baseAmountMinor)
       .slice(0, 8)
     return { t, p, days, months, monthly, weekly, cats, prevCats, merchants, biggest }
-  }, [transactions, range, prev, weekStartsOn])
+  })
 
   // Month-by-month comparison (independent of the selected range): this month vs last month vs 3-month average
-  const comparison = useMemo(() => {
+  const comparison = derived([transactions], `analytics-months:${hourKey()}`, () => {
     const cur = { start: startOfMonth(now), end: now }
     const last = { start: startOfMonth(subMonths(now, 1)), end: endOfMonth(subMonths(now, 1)) }
     const three = { start: startOfMonth(subMonths(now, 3)), end: endOfMonth(subMonths(now, 1)) }
@@ -111,9 +114,9 @@ export function AnalyticsPage() {
     return ids
       .map((id) => ({ id, cur: a.get(id) ?? 0, last: b.get(id) ?? 0, avg: c.get(id) ?? 0 }))
       .sort((x, y) => y.last + y.cur - (x.last + x.cur))
-  }, [transactions, now])
+  })
 
-  const yearly = useMemo(() => {
+  const yearly = derived([transactions], 'analytics-years', () => {
     const years = new Map<number, { spending: number; income: number }>()
     for (const tx of transactions) {
       const y = new Date(tx.bookedAt).getFullYear()
@@ -124,7 +127,7 @@ export function AnalyticsPage() {
       years.set(y, entry)
     }
     return [...years.entries()].sort((a, b) => b[0] - a[0])
-  }, [transactions])
+  })
 
   const savingsRate = data.t.income > 0 ? Math.round((data.t.net / data.t.income) * 100) : null
   const rangeLabel = `${format(range.start, 'd MMM yyyy')} – ${format(range.end, 'd MMM yyyy')}`
@@ -217,7 +220,7 @@ export function AnalyticsPage() {
             </CardAction>
           </CardHeader>
           <CardContent className="h-[260px] pl-1">
-            <ResponsiveContainer width="100%" height="100%">
+            {painted && <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.monthly} barGap={2} barCategoryGap="24%" margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke={GRID_STROKE} />
                 <XAxis dataKey="label" tick={AXIS_TICK} tickLine={false} axisLine={false} />
@@ -239,10 +242,10 @@ export function AnalyticsPage() {
                     )
                   }}
                 />
-                <Bar dataKey="income" fill="var(--series-income)" radius={[4, 4, 0, 0]} maxBarSize={22} />
-                <Bar dataKey="spending" fill="var(--series-spend)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                <Bar isAnimationActive={false} dataKey="income" fill="var(--series-income)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                <Bar isAnimationActive={false} dataKey="spending" fill="var(--series-spend)" radius={[4, 4, 0, 0]} maxBarSize={22} />
               </BarChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer>}
           </CardContent>
         </Card>
 
@@ -252,7 +255,7 @@ export function AnalyticsPage() {
             <CardDescription>What was left each month (savings)</CardDescription>
           </CardHeader>
           <CardContent className="h-[260px] pl-1">
-            <ResponsiveContainer width="100%" height="100%">
+            {painted && <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.monthly} barCategoryGap="30%" margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke={GRID_STROKE} />
                 <XAxis dataKey="label" tick={AXIS_TICK} tickLine={false} axisLine={false} />
@@ -266,13 +269,13 @@ export function AnalyticsPage() {
                     return <TooltipCard title={format(p.start, 'MMMM yyyy')} rows={[{ label: p.net >= 0 ? 'Saved' : 'Overspent', value: p.net }]} />
                   }}
                 />
-                <Bar dataKey="net" radius={4} maxBarSize={30}>
+                <Bar isAnimationActive={false} dataKey="net" radius={4} maxBarSize={30}>
                   {data.monthly.map((p) => (
                     <Cell key={p.key} fill={p.net >= 0 ? 'var(--series-income)' : 'var(--negative)'} />
                   ))}
                 </Bar>
               </BarChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer>}
           </CardContent>
         </Card>
       </section>
@@ -337,7 +340,7 @@ export function AnalyticsPage() {
               <CardDescription>Spending per week</CardDescription>
             </CardHeader>
             <CardContent className="h-[200px] pl-1">
-              <ResponsiveContainer width="100%" height="100%">
+              {painted && <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={data.weekly} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="weekFill" x1="0" y1="0" x2="0" y2="1">
@@ -357,6 +360,7 @@ export function AnalyticsPage() {
                     }}
                   />
                   <Area
+                    isAnimationActive={false}
                     type="monotone"
                     dataKey="spending"
                     stroke="var(--series-spend)"
@@ -365,7 +369,7 @@ export function AnalyticsPage() {
                     activeDot={{ r: 4, strokeWidth: 2, stroke: 'var(--card)' }}
                   />
                 </AreaChart>
-              </ResponsiveContainer>
+              </ResponsiveContainer>}
             </CardContent>
           </Card>
 

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { format } from 'date-fns'
 import { ArrowLeftRight, CircleAlert, Clock, EyeOff, Undo2 } from 'lucide-react'
 import type { Transaction } from '@/domain/types'
@@ -7,7 +8,6 @@ import { useUI } from '@/store/uiStore'
 import { CategoryBadge, CategoryIcon } from '@/components/common/CategoryIcon'
 import { BankLogo } from '@/components/common/BankLogo'
 import { Money } from '@/components/common/Money'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 export function KindTag({ tx }: { tx: Transaction }) {
   if (tx.kind === 'transfer')
@@ -31,7 +31,8 @@ interface RowProps {
   variant?: 'compact' | 'full'
 }
 
-export function TransactionRow({ tx, variant = 'full' }: RowProps) {
+/** Remembered: typing in the search box or opening a day doesn't redraw rows that haven't changed. */
+export const TransactionRow = memo(function TransactionRow({ tx, variant = 'full' }: RowProps) {
   const category = useCategoryLookup()(tx.categoryId)
   const account = useAccountLookup()(tx.accountId)
   const openTransaction = useUI((s) => s.openTransaction)
@@ -60,12 +61,9 @@ export function TransactionRow({ tx, variant = 'full' }: RowProps) {
           )}
           <KindTag tx={tx} />
           {tx.needsReview && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <CircleAlert className="size-3.5 shrink-0 text-primary" />
-              </TooltipTrigger>
-              <TooltipContent>Needs review — automatic category is uncertain</TooltipContent>
-            </Tooltip>
+            <span title="Needs review: the automatic category is uncertain" className="shrink-0">
+              <CircleAlert className="size-3.5 text-primary" aria-label="Needs review" />
+            </span>
           )}
           {tx.excluded && <EyeOff className="size-3.5 shrink-0 text-muted-foreground" aria-label="Excluded from totals" />}
         </div>
@@ -109,4 +107,4 @@ export function TransactionRow({ tx, variant = 'full' }: RowProps) {
       </div>
     </button>
   )
-}
+})

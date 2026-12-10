@@ -16,7 +16,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
 
 export function PageContainer({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('mx-auto flex w-full max-w-[2000px] flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8 animate-in fade-in-0 duration-300', className)}>
+    <div className={cn('mx-auto flex w-full max-w-[2000px] flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8 animate-in fade-in-0 duration-150', className)}>
       {children}
     </div>
   )

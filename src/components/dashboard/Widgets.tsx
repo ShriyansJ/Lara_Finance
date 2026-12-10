@@ -7,6 +7,7 @@ import { useFinance } from '@/store/financeStore'
 import { useUI } from '@/store/uiStore'
 import { useCategoryLookup, useSortedTransactions } from '@/hooks/useFinanceData'
 import { budgetProgress, monthRange, spendingByCategory, totals, type DateRange } from '@/domain/finance'
+import { derived, hourKey } from '@/lib/derived'
 import { toBaseMinor } from '@/lib/fx'
 import { pctChange } from '@/lib/stats'
 import { formatMoney } from '@/lib/money'
@@ -245,11 +246,11 @@ export function SpendingLimitWidget() {
   const transactions = useFinance((s) => s.transactions)
   const settings = useFinance((s) => s.settings)
   const navigate = useNavigate()
-  const { limit, spent } = useMemo(() => {
+  const { limit, spent } = derived([transactions, budgets, settings], `spending-limit:${hourKey()}`, () => {
     const now = new Date()
     const monthly = budgets.filter((b) => b.period === 'monthly').map((b) => budgetProgress(b, transactions, now, settings.budgetWarningPercent, settings.weekStartsOn))
     return { limit: monthly.reduce((s, p) => s + p.budget.limitMinor, 0), spent: monthly.reduce((s, p) => s + p.spent, 0) }
-  }, [budgets, transactions, settings.budgetWarningPercent, settings.weekStartsOn])
+  })
   const pct = limit ? Math.min(100, (spent / limit) * 100) : 0
   const over = spent > limit && limit > 0
 
@@ -309,7 +310,7 @@ function Mosaic() {
 export function InsightWidget() {
   const transactions = useFinance((s) => s.transactions)
   const lookup = useCategoryLookup()
-  const insight = useMemo(() => {
+  const insight = derived([transactions, lookup], `insight:${hourKey()}`, () => {
     const now = new Date()
     const thisMonth = { start: startOfMonth(now), end: now }
     const lastSame = { start: startOfMonth(subMonths(now, 1)), end: subMonths(now, 1) }
@@ -331,7 +332,7 @@ export function InsightWidget() {
       return { title: 'Optimise your budget', body: `Last month you kept ${rate}% of your income. Many people aim for 10–20% — the AI assistant can show where to trim.` }
     }
     return { title: 'Get more from Lara', body: 'Import a few months of statements to unlock trends, subscription detection and personalised tips.' }
-  }, [transactions, lookup])
+  })
 
   return (
     <section className="surface flex items-center gap-4 p-5">
@@ -358,13 +359,13 @@ export function CostAnalysisWidget() {
   const months = useMemo(() => [0, 1, 2, 3, 4, 5].map((i) => subMonths(now, i)), [now])
   const [idx, setIdx] = useState('0')
   const range: DateRange = useMemo(() => (idx === '0' ? { start: startOfMonth(now), end: now } : monthRange(months[Number(idx)])), [idx, months, now])
-  const { cats, total } = useMemo(() => {
+  const { cats, total } = derived([transactions], `cost-analysis:${idx}:${hourKey()}`, () => {
     const all = spendingByCategory(transactions, range)
     const total = all.reduce((s, c) => s + c.amount, 0)
     const head = all.slice(0, 6)
     const rest = all.slice(6).reduce((s, c) => s + c.amount, 0)
     return { cats: rest ? [...head, { categoryId: '__rest', amount: rest, count: 0 }] : head, total }
-  }, [transactions, range])
+  })
 
   return (
     <section className="surface flex flex-col gap-4 p-5">
@@ -456,14 +457,14 @@ function Gauge({ value }: { value: number | null }) {
 export function FinancialHealthWidget() {
   const transactions = useFinance((s) => s.transactions)
   const [period, setPeriod] = useState<'30d' | 'month' | 'last'>('last')
-  const { t, prev, label } = useMemo(() => {
+  const { t, prev, label } = derived([transactions], `health:${period}:${hourKey()}`, () => {
     const now = new Date()
     const r: DateRange =
       period === '30d' ? { start: subDays(now, 30), end: now } : period === 'month' ? { start: startOfMonth(now), end: now } : monthRange(subMonths(now, 1))
     const len = r.end.getTime() - r.start.getTime()
     const p: DateRange = period === 'last' ? monthRange(subMonths(now, 2)) : { start: new Date(r.start.getTime() - len), end: r.start }
     return { t: totals(transactions, r), prev: totals(transactions, p), label: period === 'last' ? format(r.start, 'MMMM') : period === '30d' ? 'the last 30 days' : 'this month so far' }
-  }, [transactions, period])
+  })
   const rate = t.income > 0 ? (t.net / t.income) * 100 : null
   const change = pctChange(t.net, prev.net)
 
@@ -514,9 +515,8 @@ export function BudgetTrackerWidget() {
   const settings = useFinance((s) => s.settings)
   const lookup = useCategoryLookup()
   const navigate = useNavigate()
-  const rows = useMemo(
-    () => budgets.map((b) => budgetProgress(b, transactions, new Date(), settings.budgetWarningPercent, settings.weekStartsOn)).sort((a, b) => b.percentUsed - a.percentUsed),
-    [budgets, transactions, settings.budgetWarningPercent, settings.weekStartsOn],
+  const rows = derived([transactions, budgets, settings], `budget-tracker:${hourKey()}`, () =>
+    budgets.map((b) => budgetProgress(b, transactions, new Date(), settings.budgetWarningPercent, settings.weekStartsOn)).sort((a, b) => b.percentUsed - a.percentUsed),
   )
   const groups = [
     { label: 'This month', items: rows.filter((r) => r.budget.period === 'monthly') },

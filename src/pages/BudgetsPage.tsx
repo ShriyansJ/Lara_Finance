@@ -235,7 +235,7 @@ function BudgetCard({ progress: p, onEdit }: { progress: BudgetProgress; onEdit:
                 return <TooltipCard title={h.title} rows={[{ label: 'Spent', value: h.spent }]} footer={`Limit ${formatMoney(p.budget.limitMinor)}`} />
               }}
             />
-            <Bar dataKey="spent" radius={[3, 3, 0, 0]} maxBarSize={22}>
+            <Bar isAnimationActive={false} dataKey="spent" radius={[3, 3, 0, 0]} maxBarSize={22}>
               {history.map((h, i) => (
                 <Cell
                   key={i}

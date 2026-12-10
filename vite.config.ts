@@ -68,8 +68,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          react: ['react', 'react-dom', 'react-router-dom'],
-          charts: ['recharts'],
+          // Libraries rarely change, so phones keep these files between updates.
+          react: ['react', 'react-dom', 'react-dom/client', 'react-router-dom'],
+          cloud: ['@supabase/supabase-js'],
           ui: ['radix-ui', 'lucide-react', 'sonner'],
         },
       },

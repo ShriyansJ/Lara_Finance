@@ -65,7 +65,7 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[2400px] flex-col gap-4 px-4 py-6 animate-in fade-in-0 duration-300 sm:px-6 lg:px-8">
+    <div className="mx-auto flex w-full max-w-[2400px] flex-col gap-4 px-4 py-6 animate-in fade-in-0 duration-150 sm:px-6 lg:px-8">
       <StatusBanner />
       {/* Two columns on wide screens. Narrower (phones, tablets) the columns dissolve ("contents")
           and the cards stack in this order: balance → accounts → bills → recent → the rest. */}
