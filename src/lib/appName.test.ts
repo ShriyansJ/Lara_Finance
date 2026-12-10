@@ -23,7 +23,7 @@ describe('app name', () => {
     const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f) && !/appName\.ts$/.test(f))
     const found = files.flatMap((f) =>
       readFileSync(`src/${f}`, 'utf8')
-        .split('\n')
+        .split(/\r?\n/)
         .map((line, i) => ({ line: line.replace(/(^|\s)\/\/.*$/, ''), at: `${f}:${i + 1}` }))
         .filter(({ line }) => /\bLara\b/.test(line) && !/^\s*(\*|\{?\/\*)/.test(line))
         .map(({ at }) => at),
