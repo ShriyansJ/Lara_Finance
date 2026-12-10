@@ -13,7 +13,7 @@ import {
   subDays,
   subMonths,
 } from 'date-fns'
-import type { Account, Budget, Category, Transaction } from './types'
+import type { Account, BankId, Budget, Category, Transaction } from './types'
 import { TRANSFER_CATEGORY_ID } from './categories'
 import { toBaseMinor } from '@/lib/fx'
 
@@ -90,6 +90,49 @@ export function totalBalance(accounts: Account[]): number {
   return accounts
     .filter((a) => a.includeInTotals)
     .reduce((sum, a) => sum + toBaseMinor(a.balanceMinor, a.currency), 0)
+}
+
+/**
+ * Banks whose reported balance already has pending payments taken off, so they
+ * must not be subtracted again. Monzo documents this ("includes pending and
+ * settled transactions", docs.monzo.com/open-banking). For every other bank
+ * TrueLayer's `current` balance "does not include any pending transactions".
+ */
+const BALANCE_INCLUDES_PENDING: ReadonlySet<BankId> = new Set<BankId>(['monzo'])
+
+export interface PendingOutlook {
+  /** Pending transactions on accounts that count towards the total balance. */
+  count: number
+  /** Total balance once everything pending has completed. */
+  afterMinor: number
+  /** Signed effect still to come (negative = money yet to leave). */
+  toComeMinor: number
+  /** Signed pending amount the bank has already applied to its balance. */
+  alreadyAppliedMinor: number
+}
+
+/**
+ * What the total balance becomes once pending transactions complete. Transfers
+ * and "excluded" transactions count here: they still move real money.
+ */
+export function pendingOutlook(accounts: Account[], transactions: Transaction[]): PendingOutlook {
+  const included = new Map(accounts.filter((a) => a.includeInTotals).map((a) => [a.id, a]))
+  const pendingByAccount = new Map<string, number>()
+  let count = 0
+  for (const t of transactions) {
+    if (t.status !== 'pending' || !included.has(t.accountId)) continue
+    count++
+    pendingByAccount.set(t.accountId, (pendingByAccount.get(t.accountId) ?? 0) + t.amountMinor)
+  }
+  let toComeMinor = 0
+  let alreadyAppliedMinor = 0
+  for (const [id, minor] of pendingByAccount) {
+    const account = included.get(id)!
+    const base = toBaseMinor(minor, account.currency)
+    if (BALANCE_INCLUDES_PENDING.has(account.bank)) alreadyAppliedMinor += base
+    else toComeMinor += base
+  }
+  return { count, afterMinor: totalBalance(accounts) + toComeMinor, toComeMinor, alreadyAppliedMinor }
 }
 
 export function monthRange(date: Date): DateRange {

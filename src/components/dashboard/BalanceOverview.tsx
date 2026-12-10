@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import { endOfMonth, endOfWeek, format } from 'date-fns'
-import { ArrowDownRight, ArrowUpRight, ChartColumn, ChartLine } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChartColumn, ChartLine, Clock } from 'lucide-react'
 import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useFinance } from '@/store/financeStore'
-import { presetRange, timeSeries, totalBalance, totals, type RangePreset, type SeriesPoint } from '@/domain/finance'
+import { pendingOutlook, presetRange, timeSeries, totalBalance, totals, type RangePreset, type SeriesPoint } from '@/domain/finance'
 import { pctChange } from '@/lib/stats'
-import { BigMoney } from '@/components/common/Money'
+import { BigMoney, Money } from '@/components/common/Money'
 import { AXIS_TICK, GRID_STROKE, TooltipCard, axisMoney } from '@/components/charts/ChartParts'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
@@ -74,6 +74,7 @@ export function BalanceOverview() {
   }, [transactions, preset, weekStartsOn])
 
   const balance = useMemo(() => totalBalance(accounts), [accounts])
+  const pending = useMemo(() => pendingOutlook(accounts, transactions), [accounts, transactions])
   // Highlight the hovered column, or the most recent one with activity.
   const lastActive = data.reduce((found, p, i) => (p.income || p.spending ? i : found), data.length - 1)
   const active = hover ?? lastActive
@@ -90,8 +91,37 @@ export function BalanceOverview() {
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <BigMoney minor={balance} className="text-[40px] leading-none font-bold tracking-tight" />
-            <p className="mt-2 text-[13px] text-muted-foreground">Balance overview · all accounts in GBP</p>
+            <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+              <div>
+                <BigMoney minor={balance} className="text-[40px] leading-none font-bold tracking-tight" />
+                <p className="mt-2 text-[13px] text-muted-foreground">{pending.count > 0 ? 'Balance now' : 'Balance overview · all accounts in GBP'}</p>
+              </div>
+              {pending.count > 0 && (
+                <div>
+                  <BigMoney minor={pending.afterMinor} className="text-2xl leading-none font-semibold" />
+                  <p className="mt-2 flex items-center gap-1 text-[13px] text-muted-foreground">
+                    <Clock className="size-3.5 shrink-0" /> After pending
+                  </p>
+                </div>
+              )}
+            </div>
+            {pending.count > 0 && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {pending.count} pending
+                {pending.toComeMinor !== 0 && (
+                  <>
+                    {' · '}
+                    <Money minor={pending.toComeMinor} showPlus /> still to come
+                  </>
+                )}
+                {pending.alreadyAppliedMinor !== 0 && (
+                  <>
+                    {' · '}
+                    <Money minor={pending.alreadyAppliedMinor} showPlus /> from Monzo already counted
+                  </>
+                )}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <Select value={preset} onValueChange={(v) => setPreset(v as RangePreset)}>
