@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stop an upload that contains a private settings file or something shaped like a real key.
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+keys='sb_secret_[A-Za-z0-9_-]{20,}|sbp_[a-f0-9]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|cfut_[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----$'
+while read -r _ local _ remote; do
+  [ "$local" = "$zero" ] && continue
+  if [ "$remote" = "$zero" ]; then range=$local; else range="$remote..$local"; fi
+  files=$(git log --format= --name-only --diff-filter=AM "$range" | sort -u | grep -E '(^|/)\.env(\.|$)' | grep -v '\.env\.example$')
+  if [ -n "$files" ]; then
+    echo "Upload stopped: private settings file in the commits: $files" >&2
+    exit 1
+  fi
+  # Name the files only; never print the key itself.
+  bad=$(git log --format= -p --no-color --text "$range" | tr -d '\r' | awk '/^\+\+\+ b\//{f=substr($0,7);next} /^\+/{print f "\t" substr($0,2)}' | grep -E -e "$keys" | cut -f1 | sort -u)
+  if [ -n "$bad" ]; then
+    echo "Upload stopped: this looks like a real key or password in: $bad" >&2
+    exit 1
+  fi
+done
+exit 0

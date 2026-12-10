@@ -1,0 +1,11 @@
+#!/bin/sh
+# Back up to GitHub after every commit on main. Never asks questions and never
+# undoes the commit: if it can't upload, the next commit's upload catches up.
+[ "$(git symbolic-ref --short -q HEAD)" = "main" ] || exit 0
+git remote get-url origin >/dev/null 2>&1 || exit 0
+if GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git push --quiet origin main; then
+  echo "Backed up to GitHub."
+else
+  echo "NOT BACKED UP to GitHub: the commit is saved on this computer only. Fix the problem above, then run: git push" >&2
+fi
+exit 0

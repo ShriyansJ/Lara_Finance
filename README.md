@@ -254,3 +254,11 @@ Settings → Account & cloud instead. Every variable later phases will use is do
   Windows profile. It's protected by your Windows login but not encrypted by
   the app and not backed up. Switching to the cloud moves it into your
   Supabase account automatically.
+
+## Automatic backup
+
+Every commit on `main` is pushed to the private GitHub repository by `scripts/git-hooks/post-commit`. Before each push, `pre-push` stops the upload if it finds a `.env` file or something that looks like a real key. After cloning the project onto a new computer, turn this on with:
+
+```
+git config core.hooksPath scripts/git-hooks
+```
