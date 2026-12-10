@@ -88,10 +88,10 @@ export function TransactionDetailSheet() {
 
   return (
     <Sheet open={!!tx} onOpenChange={(o) => !o && (saveNotes(), openTransaction(null))}>
-      <SheetContent className="w-full gap-0 overflow-y-auto bg-card p-0 sm:max-w-[440px]">
+      <SheetContent className="w-full gap-0 bg-card p-0 pt-(--app-top) sm:max-w-[440px]">
         {tx && cat && (
           <>
-            <SheetHeader className="gap-4 border-b p-5">
+            <SheetHeader className="shrink-0 gap-4 border-b p-5">
               <div className="flex items-center gap-3 pr-6">
                 <CategoryIcon category={cat} size="lg" />
                 <div className="min-w-0">
@@ -126,7 +126,8 @@ export function TransactionDetailSheet() {
               </div>
             </SheetHeader>
 
-            <div className="flex flex-col gap-6 p-5">
+            {/* Only the details scroll, so the name, amount and close button stay put */}
+            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain p-5 pb-[calc(20px+env(safe-area-inset-bottom))] *:shrink-0">
               {tx.needsReview && (
                 <div className="flex gap-3 rounded-lg border border-primary/25 bg-primary/8 p-3 text-sm">
                   <CircleAlert className="mt-0.5 size-4 shrink-0 text-primary" />
