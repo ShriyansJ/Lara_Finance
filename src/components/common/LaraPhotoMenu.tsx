@@ -19,6 +19,7 @@ import {
   usePhotoChoice,
   type LaraPhoto,
 } from '@/lib/laraPhotos'
+import { getAppName, useAppName } from '@/lib/appName'
 
 /** A small round crop of a photo, centred on the face. */
 function FaceThumb({ photo, className }: { photo: LaraPhoto; className?: string }) {
@@ -48,6 +49,7 @@ function PhotoItem({ value, children }: { value: string; children: React.ReactNo
  * the logo, sign-in screen and Face ID screen, or add your own (kept on this device).
  */
 export function LaraPhotoMenu() {
+  const appName = useAppName()
   const choice = usePhotoChoice()
   const photos = useLaraPhotos()
   const current = useLaraPhoto()
@@ -72,7 +74,7 @@ export function LaraPhotoMenu() {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" className="h-11 w-[210px] justify-start gap-2.5 pl-1.5" aria-label={`Lara photo: ${choice === SHUFFLE ? 'New one each day' : current.label}`}>
+          <Button variant="outline" className="h-11 w-[210px] justify-start gap-2.5 pl-1.5" aria-label={`${appName} photo: ${choice === SHUFFLE ? 'New one each day' : current.label}`}>
             {choice === SHUFFLE ? (
               <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12">
                 <Shuffle className="size-4 text-primary" />
@@ -95,7 +97,7 @@ export function LaraPhotoMenu() {
                 <span className="block text-xs text-muted-foreground">Shuffles all {photos.length} photos</span>
               </span>
             </PhotoItem>
-            <DropdownMenuLabel className="px-2 pt-2.5 pb-1 text-xs text-muted-foreground">Lara</DropdownMenuLabel>
+            <DropdownMenuLabel className="px-2 pt-2.5 pb-1 text-xs text-muted-foreground">Built-in photos</DropdownMenuLabel>
             {builtIn.map((p) => (
               <PhotoItem key={p.id} value={p.id}>
                 <FaceThumb photo={p} className="size-9" />
@@ -182,7 +184,7 @@ function FrameDialog({ blob, onClose }: { blob: Blob | null; onClose: () => void
     setSaving(true)
     try {
       await addCustomPhoto(blob, face)
-      toast.success('Photo added', { description: 'It’s now your Lara photo on this device.' })
+      toast.success('Photo added', { description: `It’s now your ${getAppName()} photo on this device.` })
       onClose()
     } catch (e) {
       toast.error(e instanceof Error && e.message.startsWith('You can') ? e.message : 'Couldn’t save that photo on this device.')

@@ -17,6 +17,7 @@ import { BigMoney, Money } from '@/components/common/Money'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import { useAppName } from '@/lib/appName'
 
 function WidgetHeader({ title, sub, action }: { title: string; sub?: string; action?: React.ReactNode }) {
   return (
@@ -308,9 +309,10 @@ function Mosaic() {
 }
 
 export function InsightWidget() {
+  const appName = useAppName()
   const transactions = useFinance((s) => s.transactions)
   const lookup = useCategoryLookup()
-  const insight = derived([transactions, lookup], `insight:${hourKey()}`, () => {
+  const insight = derived([transactions, lookup], `insight:${hourKey()}:${appName}`, () => {
     const now = new Date()
     const thisMonth = { start: startOfMonth(now), end: now }
     const lastSame = { start: startOfMonth(subMonths(now, 1)), end: subMonths(now, 1) }
@@ -331,7 +333,7 @@ export function InsightWidget() {
       const rate = Math.round((t.net / t.income) * 100)
       return { title: 'Optimise your budget', body: `Last month you kept ${rate}% of your income. Many people aim for 10–20% — the AI assistant can show where to trim.` }
     }
-    return { title: 'Get more from Lara', body: 'Import a few months of statements to unlock trends, subscription detection and personalised tips.' }
+    return { title: `Get more from ${appName}`, body: 'Import a few months of statements to unlock trends, subscription detection and personalised tips.' }
   })
 
   return (

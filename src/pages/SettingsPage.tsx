@@ -100,12 +100,13 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id']
 
 export function SettingsPage() {
+  const appName = useAppName()
   const [params, setParams] = useSearchParams()
   const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'general') as TabId
 
   return (
     <PageContainer>
-      <PageHeader title="Settings" description="Make Lara work the way you want" />
+      <PageHeader title="Settings" description={`Make ${appName} work the way you want`} />
       <div className="grid grid-cols-1 gap-5 md:grid-cols-[200px_minmax(0,1fr)]">
         <nav className="flex gap-1 overflow-x-auto md:flex-col" aria-label="Settings sections">
           {TABS.map((t) => (
@@ -232,10 +233,10 @@ function GeneralSettings() {
             </button>
           ))}
         </div>
-        <SettingRow label="App name" hint="Shown in the top bar, on the sign-in and Face ID screens and in the window title on this device.">
+        <SettingRow label="App name" hint="Used everywhere in the app on this device. Your home-screen icon and notifications keep the name they were installed with.">
           <AppNameField key={appName} name={appName} />
         </SettingRow>
-        <SettingRow label="Lara photo" hint="Used for the logo, sign-in and Face ID screens on this device. Your home-screen icon stays as installed.">
+        <SettingRow label={`${appName} photo`} hint="Used for the logo, sign-in and Face ID screens on this device. Your home-screen icon stays as installed.">
           <LaraPhotoMenu />
         </SettingRow>
       </Section>
@@ -301,6 +302,7 @@ function GeneralSettings() {
 }
 
 function NotificationSection() {
+  const appName = useAppName()
   const signedIn = useFinance((s) => s.mode === 'live')
   const support = notificationSupport()
   const [on, setOn] = useState<boolean | null>(null)
@@ -328,13 +330,13 @@ function NotificationSection() {
 
   const help = {
     ready: null,
-    blocked: 'Notifications are blocked for Lara on this device. Allow them in your device settings, then come back here.',
-    needs_home_screen: 'On iPhone, open Lara from your Home Screen (not Safari) to turn this on. If it isn’t there yet: Share → Add to Home Screen.',
-    unsupported: 'Turn this on in Lara on your phone — it isn’t available here.',
+    blocked: `Notifications are blocked for ${appName} on this device. Allow them in your device settings, then come back here.`,
+    needs_home_screen: 'On iPhone, open the app from your Home Screen (not Safari) to turn this on. If it isn’t there yet: Share → Add to Home Screen.',
+    unsupported: `Turn this on in ${appName} on your phone — it isn’t available here.`,
   }[support]
 
   return (
-    <Section title="Notifications" description="Sent to this device only, even when Lara is closed">
+    <Section title="Notifications" description={`Sent to this device only, even when ${appName} is closed`}>
       <SettingRow label="Daily spending" hint="Just after midnight, a short message with what you spent that day. Nothing is sent on days you spend £0.">
         <span className="inline-flex items-center gap-2">
           {busy && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
@@ -377,6 +379,7 @@ function BankSettings() {
 const BACKGROUND_SYNC_LIVE: boolean = false
 
 function SyncSettings() {
+  const appName = useAppName()
   const settings = useFinance((s) => s.settings)
   const update = useFinance((s) => s.updateSettings)
   return (
@@ -384,16 +387,16 @@ function SyncSettings() {
       title="Background sync"
       description={
         BACKGROUND_SYNC_LIVE
-          ? "Lara's server checks your banks for new transactions, even when the app is closed and your devices are off."
+          ? `${appName}'s server checks your banks for new transactions, even when the app is closed and your devices are off.`
           : "This will check your banks even when the app is closed. It isn't switched on yet."
       }
     >
-      <SettingRow label="Sync automatically" hint="Opening Lara still refreshes your banks, whether this is on or off">
+      <SettingRow label="Sync automatically" hint={`Opening ${appName} still refreshes your banks, whether this is on or off`}>
         <Switch checked={settings.autoSync} onCheckedChange={(v) => update({ autoSync: v })} />
       </SettingRow>
       <SettingRow
         label="How often"
-        hint="Banks usually allow about 4 automatic checks a day, so every 6 hours is the most often Lara can look."
+        hint={`Banks usually allow about 4 automatic checks a day, so every 6 hours is the most often ${appName} can look.`}
       >
         <Select value={String(settings.syncIntervalHours)} onValueChange={(v) => update({ syncIntervalHours: Number(v) })} disabled={!settings.autoSync}>
           <SelectTrigger className="w-[170px]">
@@ -408,10 +411,10 @@ function SyncSettings() {
       </SettingRow>
       <p className="px-5 py-4 text-xs leading-relaxed text-muted-foreground">
         {!BACKGROUND_SYNC_LIVE
-          ? 'For now your banks refresh when you open Lara or press sync. What you choose here is saved for when background sync starts.'
+          ? `For now your banks refresh when you open ${appName} or press sync. What you choose here is saved for when background sync starts.`
           : settings.autoSync
-            ? 'For the very latest, open Lara or press sync. If a bank needs reconnecting, Lara shows a warning.'
-            : 'Off. Your banks only refresh when you open Lara or press sync.'}
+            ? `For the very latest, open ${appName} or press sync. If a bank needs reconnecting, ${appName} shows a warning.`
+            : `Off. Your banks only refresh when you open ${appName} or press sync.`}
       </p>
     </Section>
   )
@@ -620,6 +623,7 @@ function AISettings() {
 }
 
 function CloudSettings() {
+  const appName = useAppName()
   const mode = useFinance((s) => s.mode)
   const userEmail = useFinance((s) => s.userEmail)
   const saving = useFinance((s) => s.saving)
@@ -639,7 +643,7 @@ function CloudSettings() {
   if (mode === 'live') {
     return (
       <>
-        <Section title="Signed in" description="Your data is saved online to your Lara account, so it’s the same on every device you sign in on.">
+        <Section title="Signed in" description={`Your data is saved online to your ${appName} account, so it’s the same on every device you sign in on.`}>
           <SettingRow label={userEmail ?? 'Signed in'} hint={config ? `Project: ${new URL(config.url).hostname}` : undefined}>
             <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
               <Cloud className="size-4 text-primary" /> {saving > 0 ? 'Saving…' : 'All changes saved'}
@@ -734,6 +738,7 @@ function CloudSettings() {
 
 /** Permanently delete the login and everything in it. Two steps: password, then type DELETE. */
 function DeleteAccountSection() {
+  const appName = useAppName()
   const email = useFinance((s) => s.userEmail)
   const connected = useFinance((s) => s.connections.filter((c) => c.status !== 'disconnected').length)
   const [open, setOpen] = useState(false)
@@ -759,7 +764,7 @@ function DeleteAccountSection() {
       await deleteAccount(password)
       setOpen(false)
       toast.success('Your account has been deleted', {
-        description: 'All of your data has been removed from Lara.',
+        description: `All of your data has been removed from ${appName}.`,
       })
     } catch (e) {
       // Wrong password (or anything else): go back to the first step and say why. Nothing was deleted.
@@ -773,10 +778,10 @@ function DeleteAccountSection() {
   }
 
   return (
-    <Section title="Delete my account" description="Permanently delete your Lara login and everything stored in it.">
+    <Section title="Delete my account" description={`Permanently delete your ${appName} login and everything stored in it.`}>
       <SettingRow
         label="Delete my account"
-        hint="Removes your login, all accounts, transactions, budgets, rules and settings, and cuts off Lara's access to any connected banks. This cannot be undone."
+        hint={`Removes your login, all accounts, transactions, budgets, rules and settings, and cuts off ${appName}'s access to any connected banks. This cannot be undone.`}
       >
         <Button variant="destructive" size="sm" onClick={() => reset(true)}>
           <UserX /> Delete account
@@ -842,7 +847,7 @@ function DeleteAccountSection() {
                       <li>your login ({email ?? 'this account'})</li>
                       <li>every account, transaction, budget, rule and category</li>
                       <li>
-                        Lara's access to {connected === 1 ? 'your connected bank' : connected > 1 ? `your ${connected} connected banks` : 'any connected banks'}
+                        {appName}'s access to {connected === 1 ? 'your connected bank' : connected > 1 ? `your ${connected} connected banks` : 'any connected banks'}
                       </li>
                     </ul>
                     <p>
@@ -879,6 +884,7 @@ function DeleteAccountSection() {
 
 /** Face ID / fingerprint lock for this device (phones and browsers; not the desktop app). */
 function AppLockSection() {
+  const appName = useAppName()
   const owner = useFinance((s) => s.userEmail)
   const method = unlockMethodName()
   const [support, setSupport] = useState<LockSupport | null>(null)
@@ -908,7 +914,7 @@ function AppLockSection() {
     try {
       setConfig(await enableLock(owner, 60))
       toast.success(`${title} lock is on`, {
-        description: `Lara will ask for ${method} when you open it.`,
+        description: `${appName} will ask for ${method} when you open it.`,
       })
     } catch (e) {
       const err = e as { message?: string; cancelled?: boolean }
@@ -921,10 +927,10 @@ function AppLockSection() {
   return (
     <Section
       title={title}
-      description={`Ask for ${method} before showing your finances on this device. Lara never sees your face or fingerprint — your device just confirms it's you. Your password always works as a backup.`}
+      description={`Ask for ${method} before showing your finances on this device. ${appName} never sees your face or fingerprint — your device just confirms it's you. Your password always works as a backup.`}
     >
       <SettingRow
-        label={`Lock Lara with ${method}`}
+        label={`Lock ${appName} with ${method}`}
         hint={config ? `On for this device since ${format(new Date(config.createdAt), 'd MMM yyyy')}.` : 'Off on this device.'}
       >
         <span className="inline-flex items-center gap-2">
@@ -933,12 +939,12 @@ function AppLockSection() {
             checked={!!config}
             disabled={busy || support === null || support.status === 'unavailable'}
             onCheckedChange={(v) => void toggle(v)}
-            aria-label={`Lock Lara with ${method}`}
+            aria-label={`Lock ${appName} with ${method}`}
           />
         </span>
       </SettingRow>
       {config && (
-        <SettingRow label="Lock again" hint="How long Lara can be in the background before it asks again.">
+        <SettingRow label="Lock again" hint={`How long ${appName} can be in the background before it asks again.`}>
           <Select
             value={String(config.lockAfter)}
             onValueChange={(v) => {
@@ -967,11 +973,11 @@ function AppLockSection() {
       {!config && support && support.status !== 'available' && <p className="px-5 pb-4 text-xs leading-relaxed text-warning">{support.reason}</p>}
       {iPhone && !homeScreenApp && (
         <p className="px-5 pb-4 text-xs leading-relaxed text-muted-foreground">
-          You're using Lara in Safari. Turn this on inside the Lara app on your Home Screen too — iPhone keeps the Home Screen app's settings separate from
+          You're using {appName} in Safari. Turn this on inside the app on your Home Screen too — iPhone keeps the Home Screen app's settings separate from
           Safari's.
         </p>
       )}
-      <p className="px-5 pb-4 text-[11px] text-muted-foreground/70">Lara version {format(new Date(__BUILD_TIME__), 'd MMM yyyy, HH:mm')}</p>
+      <p className="px-5 pb-4 text-[11px] text-muted-foreground/70">{appName} version {format(new Date(__BUILD_TIME__), 'd MMM yyyy, HH:mm')}</p>
     </Section>
   )
 }
@@ -1092,6 +1098,7 @@ function ImportHistory() {
 }
 
 function DataSettings() {
+  const appName = useAppName()
   const state = useFinance()
   const [confirmText, setConfirmText] = useState('')
   const live = state.mode === 'live'
@@ -1127,7 +1134,7 @@ function DataSettings() {
           <div>
             <p className="font-medium">Stored on this computer</p>
             <p className="mt-0.5 text-muted-foreground">
-              Your data is saved in Lara's storage on this PC only and isn't backed up. To back it up and connect your banks, set up{' '}
+              Your data is saved in {appName}'s storage on this PC only and isn't backed up. To back it up and connect your banks, set up{' '}
               <Link to="/settings?tab=cloud" className="text-primary hover:underline">
                 Account & cloud
               </Link>
@@ -1244,15 +1251,16 @@ function DataSettings() {
 }
 
 function SecuritySettings() {
+  const appName = useAppName()
   const live = useFinance((s) => s.mode === 'live')
   const items: { label: string; status: 'done' | 'note' | 'missing'; detail: string }[] = [
     {
-      label: 'Lara can only look, never move money',
+      label: `${appName} can only look, never move money`,
       status: 'done',
       detail: 'Bank access is read-only, and there is nothing in the app that can make a payment or transfer.',
     },
     {
-      label: 'Lara never sees your banking password',
+      label: `${appName} never sees your banking password`,
       status: 'done',
       detail: 'You approve access on your bank’s own website or app, through a regulated Open Banking service called TrueLayer.',
     },
@@ -1262,21 +1270,21 @@ function SecuritySettings() {
       detail: 'They stay on the server, locked away where the app itself can’t read them.',
     },
     {
-      label: 'Other people using Lara can’t see your data',
+      label: `Other people using ${appName} can’t see your data`,
       status: 'done',
-      detail: 'The database checks every request and only returns what belongs to your login. Whoever runs this copy of Lara manages the database itself.',
+      detail: `The database checks every request and only returns what belongs to your login. Whoever runs this copy of ${appName} manages the database itself.`,
     },
     {
       label: 'No ads or trackers',
       status: 'done',
-      detail: 'Lara doesn’t use advertising, analytics or tracking services.',
+      detail: `${appName} doesn’t use advertising, analytics or tracking services.`,
     },
     ...(inDesktopApp()
       ? [
           {
             label: 'Locked-down desktop app',
             status: 'done' as const,
-            detail: 'The window can only connect to Lara’s own server and can’t load code from other websites.',
+            detail: `The window can only connect to ${appName}’s own server and can’t load code from other websites.`,
           },
         ]
       : []),
@@ -1286,7 +1294,7 @@ function SecuritySettings() {
             label: 'A copy is kept on this device',
             status: 'note' as const,
             detail:
-              'It lets Lara open quickly and work without signal. Lara doesn’t encrypt this copy itself, so keep a passcode on your device. Signing out deletes it.',
+              `It lets ${appName} open quickly and work without signal. ${appName} doesn’t encrypt this copy itself, so keep a passcode on your device. Signing out deletes it.`,
           },
         ]
       : []),
@@ -1321,7 +1329,7 @@ function SecuritySettings() {
       {!live && (
         <div className="flex gap-3 px-5 py-4 text-xs text-muted-foreground">
           <Info className="mt-0.5 size-4 shrink-0" />
-          While you use “this computer only”, your data is kept in Lara’s app storage in your Windows profile. It’s protected by your Windows login but not
+          While you use “this computer only”, your data is kept in {appName}’s app storage in your Windows profile. It’s protected by your Windows login but not
           encrypted by the app — use cloud mode for a backed-up, access-controlled database, and keep your PC locked when you’re away.
         </div>
       )}

@@ -13,6 +13,7 @@
  * Stored per device (localStorage), per account: just the passkey's id and the
  * chosen auto-lock delay. Nothing biometric is stored anywhere.
  */
+import { getAppName } from './appName'
 
 const KEY = 'lara.app-lock.v1'
 
@@ -107,7 +108,7 @@ export type LockSupport =
 /** Can this device lock Lara with Face ID / fingerprint, and if not, why not? */
 export async function lockSupport(): Promise<LockSupport> {
   if (typeof window === 'undefined' || inDesktopApp()) return { status: 'unavailable', reason: 'Not available in the desktop app.' }
-  if (!window.isSecureContext) return { status: 'unavailable', reason: 'Lara has to be opened from its secure (https) address.' }
+  if (!window.isSecureContext) return { status: 'unavailable', reason: `${getAppName()} has to be opened from its secure (https) address.` }
   if (!window.PublicKeyCredential || !navigator.credentials) return { status: 'unavailable', reason: 'This browser does not support passkeys (Face ID for websites).' }
   try {
     if (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()) return { status: 'available' }
@@ -166,8 +167,8 @@ function explain(e: unknown): LockError {
   if (e instanceof LockError) return e
   const name = e instanceof DOMException ? e.name : ''
   if (name === 'NotAllowedError' || name === 'AbortError') return new LockError('Cancelled', true)
-  if (name === 'InvalidStateError') return new LockError('Face ID is already set up for Lara on this device.')
-  if (name === 'SecurityError') return new LockError('Face ID only works on the secure (https) version of Lara.')
+  if (name === 'InvalidStateError') return new LockError(`Face ID is already set up for ${getAppName()} on this device.`)
+  if (name === 'SecurityError') return new LockError(`Face ID only works on the secure (https) version of ${getAppName()}.`)
   return new LockError(e instanceof Error ? e.message : 'Face ID is not available right now.')
 }
 
@@ -179,8 +180,8 @@ export async function enableLock(owner: string | null, lockAfter: LockAfter = 60
   try {
     const cred = (await navigator.credentials.create({
       publicKey: {
-        rp: { name: 'Lara', id: window.location.hostname },
-        user: { id: randomBytes(16), name: owner ?? 'Lara', displayName: owner ? `Lara · ${owner}` : 'Lara' },
+        rp: { name: getAppName(), id: window.location.hostname },
+        user: { id: randomBytes(16), name: owner ?? getAppName(), displayName: owner ? `${getAppName()} · ${owner}` : getAppName() },
         challenge: randomBytes(32),
         pubKeyCredParams: [
           { type: 'public-key', alg: -7 }, // ES256

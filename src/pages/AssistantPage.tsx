@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import { useAppName } from '@/lib/appName'
 
 const uid = () => Math.random().toString(36).slice(2)
 
@@ -37,6 +38,7 @@ function useAssistantContext(): AssistantContext {
 }
 
 export function AssistantPage() {
+  const appName = useAppName()
   const ctx = useAssistantContext()
   const aiEnabled = useFinance((s) => s.settings.aiEnabled)
   const chat = useUI((s) => s.chat)
@@ -179,7 +181,7 @@ export function AssistantPage() {
           <div className="surface flex gap-3 p-4 text-xs leading-relaxed text-muted-foreground">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-positive" />
             <p>
-              <span className="font-medium text-foreground">Privacy.</span> Your questions are answered on this device. Lara isn't connected to Claude or any other AI
+              <span className="font-medium text-foreground">Privacy.</span> Your questions are answered on this device. {appName} isn't connected to Claude or any other AI
               service, so your transactions aren't sent to one.
             </p>
           </div>

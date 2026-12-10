@@ -10,8 +10,10 @@ import { Money } from '@/components/common/Money'
 import { Button } from '@/components/ui/button'
 import { formatMoney } from '@/lib/money'
 import { cn } from '@/lib/utils'
+import { useAppName } from '@/lib/appName'
 
 export function BillsPage() {
+  const appName = useAppName()
   const weekStartsOn = useFinance((s) => s.settings.weekStartsOn)
   const [month, setMonth] = useState(() => startOfMonth(new Date()))
   const [selected, setSelected] = useState(() => dayKey(new Date()))
@@ -156,7 +158,7 @@ export function BillsPage() {
             <h3 className="text-[15px] font-semibold">All bills in {format(month, 'MMMM')}</h3>
             {bills.length === 0 ? (
               <p className="py-3 text-sm text-muted-foreground">
-                No regular bills found for this month. Lara spots a bill once the same payment has repeated a few times — check{' '}
+                No regular bills found for this month. {appName} spots a bill once the same payment has repeated a few times — check{' '}
                 <Link to="/subscriptions" className="text-primary hover:underline">
                   Subscriptions
                 </Link>{' '}

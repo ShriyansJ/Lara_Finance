@@ -23,15 +23,15 @@ export function currencyExponent(currency: CurrencyCode): number {
 }
 
 const formatterCache = new Map<string, Intl.NumberFormat>()
-function formatter(currency: CurrencyCode, compact: boolean, signDisplay: Intl.NumberFormatOptions['signDisplay']) {
-  const key = `${currency}|${compact}|${signDisplay}`
+function formatter(currency: CurrencyCode, compact: boolean, signDisplay: Intl.NumberFormatOptions['signDisplay'], whole = false) {
+  const key = `${currency}|${compact}|${signDisplay}|${whole}`
   let f = formatterCache.get(key)
   if (!f) {
     f = new Intl.NumberFormat('en-GB', {
       style: 'currency',
       currency,
       notation: compact ? 'compact' : 'standard',
-      maximumFractionDigits: compact ? 1 : undefined,
+      ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : compact ? { maximumFractionDigits: 1 } : {}),
       signDisplay,
     })
     formatterCache.set(key, f)
@@ -51,6 +51,10 @@ export function formatMoney(amountMinor: number, currency: CurrencyCode = 'GBP',
   const exp = currencyExponent(currency)
   const value = (opts.absolute ? Math.abs(amountMinor) : amountMinor) / 10 ** exp
   const sign = opts.absolute ? 'never' : opts.showPlus ? 'exceptZero' : 'auto'
+  // Short form only shortens thousands ("£1.2K"). Below that, pence are shown in full ("£709.20") or not at all ("£709").
+  if (opts.compact && Math.abs(value) < 1000) {
+    return formatter(currency, false, sign, Number.isInteger(value)).format(value)
+  }
   return formatter(currency, !!opts.compact, sign).format(value)
 }
 

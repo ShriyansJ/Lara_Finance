@@ -6,6 +6,7 @@
  * works with the app closed. On iPhone this only exists inside the Home Screen app.
  */
 import { bankApi } from '@/data/bankApi'
+import { getAppName, installedAppName } from './appName'
 
 const PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined
 
@@ -36,9 +37,9 @@ export async function isDailySpendOn(): Promise<boolean> {
 /** Call straight from a tap: phones only show the permission question then. */
 export async function enableDailySpend(): Promise<void> {
   const permission = await Notification.requestPermission()
-  if (permission !== 'granted') throw new Error('Notifications are turned off for Lara. Allow them in your phone’s Settings → Notifications → Lara.')
+  if (permission !== 'granted') throw new Error(`Notifications are turned off for ${getAppName()}. Allow them in your phone’s Settings → Notifications → ${installedAppName()}.`)
   const reg = await navigator.serviceWorker.getRegistration()
-  if (!reg) throw new Error('Lara is still finishing setting up on this device. Close it, open it again and retry.')
+  if (!reg) throw new Error(`${getAppName()} is still finishing setting up on this device. Close it, open it again and retry.`)
   // Start clean: an old registration may have been made with a different server key.
   await (await reg.pushManager.getSubscription())?.unsubscribe()
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: PUBLIC_KEY! })

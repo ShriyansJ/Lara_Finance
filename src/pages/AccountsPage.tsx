@@ -30,6 +30,7 @@ import { useUI } from '@/store/uiStore'
 import { cn } from '@/lib/utils'
 import { refreshBankServerStatus, reload, startBankConnection } from '@/data/liveSession'
 import { trackedTransfers } from '@/domain/tracking'
+import { useAppName } from '@/lib/appName'
 
 const PROVIDER_LABEL: Record<string, string> = {
   truelayer: 'via TrueLayer',
@@ -399,6 +400,7 @@ const CONNECT_OPTIONS: { bank: ConnectableBank; note: string }[] = [
 ]
 
 function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const appName = useAppName()
   const openImport = useUI((s) => s.openImport)
   const mode = useFinance((s) => s.mode)
   const bankServer = useFinance((s) => s.bankServer)
@@ -452,7 +454,7 @@ function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         <DialogHeader>
           <DialogTitle>Connect a bank</DialogTitle>
           <DialogDescription>
-            Banks connect through regulated Open Banking: you approve read-only access on your bank's own website or app. Lara never sees or
+            Banks connect through regulated Open Banking: you approve read-only access on your bank's own website or app. {appName} never sees or
             stores your banking password, and can never move money.
           </DialogDescription>
         </DialogHeader>
@@ -554,7 +556,7 @@ function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
             )}
             {live && !bankServer && (
               <p className="rounded-lg bg-muted/60 p-3 text-xs leading-relaxed text-muted-foreground">
-                Lara can't reach the bank connection service right now. Check your signal, then close this and try again. You can still import a
+                {appName} can't reach the bank connection service right now. Check your signal, then close this and try again. You can still import a
                 statement.
               </p>
             )}

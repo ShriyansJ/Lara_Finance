@@ -1,9 +1,10 @@
 /**
  * The app's display name (Settings → General → Appearance → App name).
  *
- * Shown in the top bar, on the sign-in and Face ID screens and in the window /
- * browser tab title. Kept on this device, like the photo, because the sign-in
- * screen needs it before you're signed in. The home-screen icon's name is set
+ * Shown everywhere the app mentions itself, and in the window / browser tab title.
+ * Never write the name by hand in visible text: use useAppName() or getAppName().
+ * Kept on this device, like the photo, because the sign-in screen needs it before
+ * you're signed in. The home-screen icon's name is set
  * by the phone when the app is installed, so it can't follow this.
  */
 import { useEffect, useSyncExternalStore } from 'react'
@@ -26,6 +27,11 @@ export function getAppName(): string {
   } catch {
     return DEFAULT_APP_NAME
   }
+}
+
+/** How the phone's own settings list the app: the installed name, which a rename in here can't change. */
+export function installedAppName(): string {
+  return getAppName() === DEFAULT_APP_NAME ? DEFAULT_APP_NAME : `${DEFAULT_APP_NAME} (its home-screen name)`
 }
 
 export function setAppName(name: string) {

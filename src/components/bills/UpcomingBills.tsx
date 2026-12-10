@@ -9,6 +9,7 @@ import { billsBetween, totalOf, upcomingBills, type BillOccurrence } from '@/dom
 import { CategoryIcon } from '@/components/common/CategoryIcon'
 import { Money } from '@/components/common/Money'
 import { cn } from '@/lib/utils'
+import { useAppName } from '@/lib/appName'
 
 /** Expected bills from today for the next `days` days. */
 export function useUpcomingBills(days: number) {
@@ -82,6 +83,7 @@ export function BillRow({ bill, showDate = true }: { bill: BillOccurrence; showD
 
 /** Dashboard card: what's coming out of your accounts soon. */
 export function UpcomingBillsWidget({ className }: { className?: string }) {
+  const appName = useAppName()
   const month = useUpcomingBills(30)
   const week = useMemo(() => month.filter((b) => differenceInCalendarDays(parseISO(b.day), new Date()) < 7), [month])
   const shown = month.slice(0, 5)
@@ -100,7 +102,7 @@ export function UpcomingBillsWidget({ className }: { className?: string }) {
 
       {month.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">
-          No regular bills spotted yet. Lara finds them once a payment has repeated a few times.
+          No regular bills spotted yet. {appName} finds them once a payment has repeated a few times.
         </p>
       ) : (
         <>
